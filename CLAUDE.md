@@ -28,6 +28,11 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
     date. Japanese TCGplayer groups without a code keep their date (they're real release dates) unless re-listed in
     the last 180 days. "Promos, decks & more" (no era) is for products of no one era: league/prize/championship
     cards, Battle Academy, Trick or Trade, misc products, Japanese promo grab-bags.
+  - `splitDeckExclusives` (owner's request, Nov 30, 2026): English "Deck Exclusives" becomes one set per era
+    ("Deck Exclusives (XY)", key `en-deck-exclusives-<era>`); card IDs stay, so it's not in `moved` (the app finds a
+    moved card by ID). A card's era: a tag in its name (era prefix, a year, an English set's name), a letter prefix on
+    its number, the same name + number + total (or name + total) in one era's sets, else for TCGplayer products since
+    2017 the nearest set by product ID among eras with that total. The few it can't place stay in "Deck Exclusives".
   - `dropPatternReverses` (Ascended Heroes: a Poké Ball / Energy Symbol pattern card's "-reverse" twin is the same
     card) and `dropSameProduct` (one card under the card API's ID and TCGplayer's in one set; keeps the staff-priced,
     else non-sealed, else `tcg-` one).
