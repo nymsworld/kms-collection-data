@@ -364,7 +364,69 @@ async function pokemon(ctx) {
   let list = mergeNamedTwice(mergeSplitSets(mergeSameName([...sets.values()])));
   list = attachSubsets(list);
   list.forEach((s) => { s.series = pokemonEra(s); dropPatternReverses(s); dropSameProduct(s); });
-  return list;
+  return splitDeckExclusives(list);
+}
+
+// "Deck Exclusives" (English, ~560 cards from theme decks of every era, no era of its own) is split into one list per
+// era (owner's request, Nov 2026: shown under each era in Search, not one long list in "Promos, decks & more"). Card
+// IDs stay the same; only the set key changes ("en-deck-exclusives-xy"), and the app finds moved cards by ID. A card's
+// era, the first that answers: a tag in its name ("(XY Evolutions)", "(2013 Unnumbered)", an English set's name), a
+// letter prefix on its number ("BW100"), the same name, number and printed total in one era's sets, the same name and
+// total, or (TCGplayer products listed since 2017, whose IDs follow release order) the era of the set whose products
+// are nearest, among the eras with that printed total. Cards none of these place stay in "Deck Exclusives".
+const TAG_ERAS = [[/^(SV|Scarlet)/, 'Scarlet & Violet'], [/^(SWSH|Sword)/, 'Sword & Shield'], [/^(SM|Sun & Moon|Let's Play)/, 'Sun & Moon'],
+  [/^XY\b/, 'XY'], [/^(BW|Black (&|and) White)/, 'Black & White'], [/^(HGSS|HeartGold|Call of Legends)/, 'HeartGold & SoulSilver'],
+  [/^(DPPt|DPt|Platinum)/, 'Platinum'], [/^(DP|Diamond)/, 'Diamond & Pearl'], [/^(EX|Ruby)\b/, 'EX'], [/^WotC Legendary/, 'Legendary Collection']];
+function splitDeckExclusives(list) {
+  const dx = list.find((s) => s.lang === 'en' && s.name === 'Deck Exclusives');
+  if (!dx) return list;
+  const baseName = (n) => norm(String(n).replace(/\s*\([^)]*\)/g, '').replace(/\s+-\s+.*$/, ''));
+  const byName = {}, idx = {}, medians = [];
+  const addIdx = (k, era) => { (idx[k] = idx[k] || new Set()).add(era); };
+  for (const s of list) {
+    if (s === dx || s.lang !== 'en' || !s.series) continue;
+    byName[norm(s.name)] = s.series;
+    for (const c of s.cards) {
+      addIdx(baseName(c.n) + '|' + numKey(c.no) + '|' + numKey(c.t), s.series);
+      addIdx(baseName(c.n) + '|' + numKey(c.t), s.series);
+      addIdx('#' + numKey(c.t), s.series);
+    }
+    const prs = s.cards.map((c) => +c.pr).filter((x) => x > 0).sort((a, b) => a - b);
+    if (s.date && prs.length >= 50) medians.push([prs[prs.length >> 1], s.series]);
+  }
+  const one = (k) => (idx[k] && idx[k].size === 1 ? [...idx[k]][0] : null);
+  function eraOfCard(c) {
+    for (const tag of (c.n.match(/\(([^)]*)\)/g) || []).map((t) => t.slice(1, -1).replace(/\s+-\s+.*$/, '').trim())) {
+      const year = /\b((19|20)\d\d)\b/.exec(tag);
+      if (year) return eraOfDate(year[1] + '-07-01', 'en');
+      for (const [re, era] of TAG_ERAS) if (re.test(tag)) return era;
+      if (byName[norm(tag)]) return byName[norm(tag)];
+    }
+    const pre = /^([A-Za-z]+)\d/.exec(c.no || '');
+    if (pre && eraOf(pre[1].toUpperCase())) return eraOf(pre[1].toUpperCase());
+    const hit = one(baseName(c.n) + '|' + numKey(c.no) + '|' + numKey(c.t)) || one(baseName(c.n) + '|' + numKey(c.t));
+    if (hit) return hit;
+    const p = +c.pr;
+    if (p >= 130000) {
+      const cand = idx['#' + numKey(c.t)];
+      let best = null, bd = 30000;
+      for (const [q, era] of medians) if ((!cand || cand.has(era)) && Math.abs(q - p) < bd) { bd = Math.abs(q - p); best = era; }
+      return best;
+    }
+    return null;
+  }
+  const byEra = new Map(), left = [];
+  for (const c of dx.cards) {
+    const era = eraOfCard(c);
+    if (!era) { left.push(c); continue; }
+    if (!byEra.has(era)) byEra.set(era, []);
+    byEra.get(era).push(c);
+  }
+  const parts = [...byEra].map(([era, cards]) => Object.assign({}, dx, { name: 'Deck Exclusives (' + era + ')', series: era,
+    keyBase: dx.keyBase + '-' + slug(era), cards }));
+  console.log('  Deck Exclusives split by era: ' + parts.map((s) => s.series + ' ' + s.cards.length).join(', ') + '; no era ' + left.length);
+  dx.cards = left;
+  return list.filter((s) => s !== dx || left.length).concat(parts);
 }
 
 // ---- Pokémon set clean-up (owner's report, Nov 2026: "Promos, decks & more" held pieces of sets from every era,
