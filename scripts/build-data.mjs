@@ -10,6 +10,7 @@
 //   pricing.json           KMS's price rules (Card.api price_rules.json), when condition prices were fetched, and
 //                          `condRatios`: condition / Near Mint ratios learned from them (scripts/cond-ratios.mjs)
 //   artists.json           the illustrator of each card, kept so a night the card API is down keeps last night's
+//   types.json             each Pokémon card's energy type (the card API's), kept like artists.json
 //   pictures.json          pictures for cards TCGplayer has none for, and what outside sources answered (scripts/images.mjs)
 //
 // Usage: node scripts/build-data.mjs [--card-api <folder or URL>] [--out out/data] [--previous <URL>] [--games a,b]
@@ -146,7 +147,7 @@ async function tcgcsvGroups(category) {
 
 // Every English Pokémon card's artist from the card API (~20,000 cards, 250 a page, slowly: its rate limit)
 async function carddexArtists() {
-  const out = { byId: {}, bySetNumber: {}, sets: {} };
+  const out = { byId: {}, bySetNumber: {}, sets: {}, types: {}, typesBySetNumber: {} };
   try {
     const sets = JSON.parse(await getText(CARDDEX + '/sets?pageSize=250', 60000)).data || [];
     sets.forEach((s) => { out.sets[norm(s.name)] = { date: (s.releaseDate || '').replace(/\//g, '-'), series: s.series || null }; });
@@ -155,7 +156,7 @@ async function carddexArtists() {
       // read are kept (the previous build fills in the rest)
       let data = null;
       for (let tries = 0; !data; tries++) {
-        try { data = JSON.parse(await getText(CARDDEX + '/cards?page=' + page + '&pageSize=250&select=id,number,artist,set', 60000)); }
+        try { data = JSON.parse(await getText(CARDDEX + '/cards?page=' + page + '&pageSize=250&select=id,number,artist,set,types', 60000)); }
         catch (e) {
           if (tries >= 5) { console.warn('  card API: stopped at page ' + page + ': ' + e.message); break; }
           await new Promise((r) => setTimeout(r, 15000 * (tries + 1)));
@@ -164,6 +165,8 @@ async function carddexArtists() {
       if (!data) break;
       const cards = data.data || [];
       cards.forEach((c) => {
+        // A Pokémon's energy type (its first: the folder "Energy type" sort, owner's request Nov 30, 2026)
+        if (c.types && c.types[0]) { out.types[c.id] = c.types[0]; out.typesBySetNumber[norm(c.set && c.set.name) + '|' + numKey(c.number)] = c.types[0]; }
         if (!c.artist) return;
         out.byId[c.id] = c.artist;
         out.bySetNumber[norm(c.set && c.set.name) + '|' + numKey(c.number)] = c.artist;
@@ -181,6 +184,31 @@ async function carddexArtists() {
 async function previousArtists() {
   try { return JSON.parse(await getText(PREVIOUS + '/data/artists.json', 60000)); } catch (e) { return {}; }
 }
+async function previousTypes() {
+  try { return JSON.parse(await getText(PREVIOUS + '/data/types.json', 60000)); } catch (e) { return {}; }
+}
+// Cards the card API has no type for (other languages, TCGplayer-only cards): the type most cards of that Pokémon
+// have ("Charizard ex", "Charizard V" → Charizard's). Forms keep their own name ("Alolan Vulpix", "Dark Charizard")
+const TYPE_SUFFIX = /\s+(ex|EX|GX|V|VMAX|VSTAR|V-UNION|LV\.X|BREAK|Prime|LEGEND|δ|☆|Star|G|GL|FB|C|4|SP)$/;
+function typeName(n) {
+  let b = String(n || '').replace(/\s*[\[(].*$/, '').replace(/\s+-\s+.*$/, '').trim();
+  for (let i = 0; i < 3 && TYPE_SUFFIX.test(b); i++) b = b.replace(TYPE_SUFFIX, '');
+  return norm(b);
+}
+function fillTypes(list, ctx) {
+  const votes = {};
+  for (const s of list) for (const c of s.cards) if (c.ty) { const k = typeName(c.n); (votes[k] = votes[k] || {})[c.ty] = (votes[k][c.ty] || 0) + 1; }
+  let n = 0;
+  for (const s of list) for (const c of s.cards) {
+    if (c.ty || c.sd || c.k !== 'Pokémon') continue;
+    const v = votes[typeName(c.n)];
+    if (!v) continue;
+    c.ty = Object.keys(v).sort((a, b) => v[b] - v[a])[0];
+    n++;
+  }
+  const typed = list.reduce((m, s) => m + s.cards.filter((c) => c.ty).length, 0);
+  console.log('  energy types: ' + typed + ' Pokémon cards (' + n + ' from other cards of the same Pokémon)');
+}
 
 // ---- Set pictures (owner's request, Nov 2026: a card picture said little about a set) ----
 // Each set's `img` and its kind `ik`: 'logo' (English Pokémon: pokemontcg.io's set logos), 'symbol' (Magic:
@@ -195,7 +223,7 @@ let PREV_BUILD = { keys: {}, moved: null };   // last night's Pokémon set keys 
 // { cards: { oldId: keptId }, sets: { oldKey: newKey } }), so the app can find a copy saved under the old ID
 const MOVED = { cards: {}, sets: [] };
 async function setPictureSources() {
-  const [ptcg, scry, ygo, prev] = await Promise.all([
+  const [ptcg, scry, ygo, prev, tcgdex] = await Promise.all([
     // pokemontcg.io's data repo on GitHub (newer than its API, which answered 500 from Actions, and its logos are
     // ~20 KB on images.scrydex.com against ~200 KB); the API if GitHub doesn't answer
     getText('https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json', 60000).then((t) => JSON.parse(t))
@@ -205,8 +233,13 @@ async function setPictureSources() {
       }).catch((e) => { console.warn('  pokemontcg.io sets: ' + e.message); return null; }),
     getText('https://api.scryfall.com/sets', 60000).then((t) => JSON.parse(t).data || []).catch((e) => { console.warn('  Scryfall sets: ' + e.message); return null; }),
     getText('https://db.ygoprodeck.com/api/v7/cardsets.php', 60000).then((t) => JSON.parse(t)).catch((e) => { console.warn('  YGOPRODeck sets: ' + e.message); return null; }),
-    getText(PREVIOUS + '/data/sets.json', 60000).then((t) => { const d = JSON.parse(t); PREV_BUILD.moved = d.moved || null; return d.sets || []; }).catch(() => [])
+    getText(PREVIOUS + '/data/sets.json', 60000).then((t) => { const d = JSON.parse(t); PREV_BUILD.moved = d.moved || null; return d.sets || []; }).catch(() => []),
+    // TCGdex's English set logos: for English sets pokemontcg.io has none of and no pack picture (owner's request,
+    // Nov 30, 2026: no random card as a set's picture; the app draws a badge for the rest)
+    getText('https://api.tcgdex.net/v2/en/sets', 60000).then((t) => JSON.parse(t)).catch((e) => { console.warn('  TCGdex sets: ' + e.message); return null; })
   ]);
+  SET_PICTURES.tcgdex = {};
+  (tcgdex || []).forEach((s) => { if (s.logo) SET_PICTURES.tcgdex[setNameKey(s.name)] = s.logo + '.png'; });
   SET_PICTURES.ptcg = ptcg && { byId: {}, byName: {} };
   // Its release dates and series too: the English sets' dates and eras on a night the card API doesn't answer
   PTCG_SETS = {};
@@ -289,7 +322,13 @@ function setPicture(s, key) {
   if (!img && sourceDown && SET_PICTURES.prev && SET_PICTURES.prev[key]) return SET_PICTURES.prev[key];
   if (img) return { img, ik };
   img = packPicture(s.cards);
-  return img ? { img, ik: 'pack' } : { img: cardPicture(s.cards), ik: 'card' };
+  if (img) return { img, ik: 'pack' };
+  if (s.game === 'pokemon' && s.lang === 'en') {
+    const names = [s.name, s.name.replace(/^(EX|SM|XY|SWSH|SV|ME)\s*-?\s+/, ''), s.name.replace(/\s+Promos?$/, ' Black Star Promos')];
+    for (const n of names) { const hit = SET_PICTURES.tcgdex[setNameKey(n)]; if (hit) return { img: hit, ik: 'logo' }; }
+  }
+  // 'card': the app draws a badge (code, era colors) instead of showing this card
+  return { img: cardPicture(s.cards), ik: 'card' };
 }
 
 // A card from a Card.api entry, in the set files' short field names
@@ -315,7 +354,7 @@ function fromCardApi(id, c, staff, condMarket) {
 
 async function pokemon(ctx) {
   const prices = await cardApiFile('prices.json');
-  const [groupsEn, groupsJa, api, prev] = await Promise.all([tcgcsvGroups(3), tcgcsvGroups(85), carddexArtists(), previousArtists()]);
+  const [groupsEn, groupsJa, api, prev, prevTypes] = await Promise.all([tcgcsvGroups(3), tcgcsvGroups(85), carddexArtists(), previousArtists(), previousTypes()]);
   const groupInfo = { en: {}, ja: {} };
   const relisted = new Date(Date.now() - 180 * 864e5).toISOString().slice(0, 10);
   [[groupsEn, 'en'], [groupsJa, 'ja']].forEach(([groups, lang]) => groups.forEach((g) => {
@@ -348,6 +387,10 @@ async function pokemon(ctx) {
     if (!artist && lang === 'en' && api) artist = api.byId[id] || api.bySetNumber[norm(setName) + '|' + numKey(c.number)] || null;
     if (!artist) artist = prev[id] || null;
     if (artist) { card.a = artist; ctx.artists[id] = artist; }
+    let type = null;
+    if (lang === 'en' && api) type = api.types[id] || api.typesBySetNumber[norm(setName) + '|' + numKey(c.number)] || null;
+    if (!type) type = prevTypes[id] || null;
+    if (type) { card.ty = type; ctx.types[id] = type; }
     s.cards.push(card);
   }
   for (const s of sets.values()) {
@@ -364,7 +407,9 @@ async function pokemon(ctx) {
   let list = mergeNamedTwice(mergeSplitSets(mergeSameName([...sets.values()])));
   list = attachSubsets(list);
   list.forEach((s) => { s.series = pokemonEra(s); dropPatternReverses(s); dropSameProduct(s); });
-  return splitDeckExclusives(list);
+  list = splitDeckExclusives(list);
+  fillTypes(list, ctx);
+  return list;
 }
 
 // "Deck Exclusives" (English, ~560 cards from theme decks of every era, no era of its own) is split into one list per
@@ -803,7 +848,7 @@ async function main() {
   const condMarket = (await cardApiFile('condition_market.json', {})) || {};
   const condStaff = (await cardApiFile('condition_prices.json', {})) || {};
   const rules = await cardApiFile('price_rules.json', {});
-  const ctx = { staff: condStaff.prices || {}, condMarket: condMarket.prices || {}, artists: {}, pictures: productCollector() };
+  const ctx = { staff: condStaff.prices || {}, condMarket: condMarket.prices || {}, artists: {}, types: {}, pictures: productCollector() };
   await setPictureSources();
 
   const all = [];
@@ -868,7 +913,7 @@ async function main() {
   list.forEach((s, i) => { setIndex[s.k] = i; });
   let summary = [];
   for (const g of gamesOut) {
-    const tables = { rarities: [], artists: [], kinds: [] }, idx = { rarities: {}, artists: {}, kinds: {} };
+    const tables = { rarities: [], artists: [], kinds: [], types: [] }, idx = { rarities: {}, artists: {}, kinds: {}, types: {} };
     const ix = (table, value) => {
       if (!value) return -1;
       if (!(value in idx[table])) { idx[table][value] = tables[table].length; tables[table].push(value); }
@@ -878,12 +923,12 @@ async function main() {
     for (const s of all) {
       if (s.game !== g.id) continue;
       s.cards.forEach((c) => {
-        rows.push([c.id, c.n, setIndex[s.key], c.no, c.t, ix('rarities', c.r), c.pr || '', c.m, c.p, ix('artists', c.a), ix('kinds', c.k), c.ln || '', c.sd ? 1 : 0, catalogPicture(c)]);
+        rows.push([c.id, c.n, setIndex[s.key], c.no, c.t, ix('rarities', c.r), c.pr || '', c.m, c.p, ix('artists', c.a), ix('kinds', c.k), c.ln || '', c.sd ? 1 : 0, catalogPicture(c), c.ty ? ix('types', c.ty) : '']);
       });
     }
     const body = {
-      builtAt, game: g.id, cols: ['id', 'name', 'set', 'number', 'total', 'rarity', 'product', 'market', 'price', 'artist', 'kind', 'localName', 'sealed', 'picture'],
-      sets: list.map((s) => s.k), rarities: tables.rarities, artists: tables.artists, kinds: tables.kinds, cards: rows
+      builtAt, game: g.id, cols: ['id', 'name', 'set', 'number', 'total', 'rarity', 'product', 'market', 'price', 'artist', 'kind', 'localName', 'sealed', 'picture', 'type'],
+      sets: list.map((s) => s.k), rarities: tables.rarities, artists: tables.artists, kinds: tables.kinds, types: tables.types, cards: rows
     };
     const size = writeJson(path.join(OUT, 'catalog-' + g.id + '.json'), body);
     if (g.id === 'pokemon') writeJson(path.join(OUT, 'catalog.json'), body);
@@ -896,6 +941,7 @@ async function main() {
     ' held-out cards: learned ratios off by ' + v.learned.median + '% (median), flat percent by ' + v.flat.median + '%'));
   writeJson(path.join(OUT, 'pricing.json'), { builtAt, rules: (rules.shops && rules.shops.kms) || null, conditionMarketAt: condMarket.fetchedAt || null, condRatios });
   writeJson(path.join(OUT, 'artists.json'), ctx.artists);
+  writeJson(path.join(OUT, 'types.json'), ctx.types);
   console.log('Wrote ' + list.length + ' sets; cards per game: ' + summary.join(', ') + '. Set files ' + Math.round(bytes / 1048576) + ' MB.');
 }
 

@@ -28,6 +28,11 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
     date. Japanese TCGplayer groups without a code keep their date (they're real release dates) unless re-listed in
     the last 180 days. "Promos, decks & more" (no era) is for products of no one era: league/prize/championship
     cards, Battle Academy, Trick or Trade, misc products, Japanese promo grab-bags.
+  - Energy types (Nov 30, 2026, the app's folder "Energy type" sort): each English Pokémon card's first type from the
+    card API (same pages as the artists; `types.json` keeps last night's), set files' `ty`, the card lists' `type`
+    column; other cards borrow the most common type of their Pokémon (`fillTypes`, `typeName`). TCGdex's English
+    logos fill in for English sets with no pokemontcg.io logo and no pack picture; sets left with `ik: 'card'` get a
+    drawn badge in the app.
   - `splitDeckExclusives` (owner's request, Nov 30, 2026): English "Deck Exclusives" becomes one set per era
     ("Deck Exclusives (XY)", key `en-deck-exclusives-<era>`); card IDs stay, so it's not in `moved` (the app finds a
     moved card by ID). A card's era: a tag in its name (era prefix, a year, an English set's name), a letter prefix on
