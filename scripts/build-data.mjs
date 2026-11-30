@@ -376,7 +376,7 @@ async function pokemon(ctx) {
 // are nearest, among the eras with that printed total. Cards none of these place stay in "Deck Exclusives".
 const TAG_ERAS = [[/^(SV|Scarlet)/, 'Scarlet & Violet'], [/^(SWSH|Sword)/, 'Sword & Shield'], [/^(SM|Sun & Moon|Let's Play)/, 'Sun & Moon'],
   [/^XY\b/, 'XY'], [/^(BW|Black (&|and) White)/, 'Black & White'], [/^(HGSS|HeartGold|Call of Legends)/, 'HeartGold & SoulSilver'],
-  [/^(DPPt|DPt|Platinum)/, 'Platinum'], [/^(DP|Diamond)/, 'Diamond & Pearl'], [/^(EX|Ruby)\b/, 'EX'], [/^WotC Legendary/, 'Legendary Collection']];
+  [/^(DPPt|DPt|Platinum)/, 'Platinum'], [/^(DP|Diamond)/, 'Diamond & Pearl'], [/^(EX|Ruby)\b|E Reader/, 'EX'], [/^WotC Legendary/, 'Legendary Collection']];
 function splitDeckExclusives(list) {
   const dx = list.find((s) => s.lang === 'en' && s.name === 'Deck Exclusives');
   if (!dx) return list;
