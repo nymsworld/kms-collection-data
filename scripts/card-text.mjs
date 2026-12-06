@@ -4,6 +4,9 @@
 //        not the play rules every card of its kind repeats): the same fx = the same card in play, whatever the
 //        printing, so the app's decks can count a reprint as the card a list names
 //   rg   the regulation mark (D…J; none on older cards and basic Energy): Standard legality, with formats.json
+//   ro   the card's roles, read from its text by rules (`rolesOf`: draw, Pokémon search, gust, switch, energy
+//        acceleration…), for the decks' "similar job" suggestions; only in meta-pokemon.json (scripts/meta.mjs), not
+//        in the set files or card lists
 // From pokemontcg.io's data repo on GitHub (its card files), else TCGdex (new sets pokemontcg.io doesn't have yet).
 // What the sources answered is kept in the published card-text.json and re-read only when it may have changed: a set
 // newer than 120 days, an answer older than 30 days, or (TCGdex) a week for sets still missing.
@@ -14,7 +17,7 @@ import fs from 'node:fs';
 const RAW = 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/';
 const DEX = 'https://api.tcgdex.net/v2/en/';
 const UA = { 'User-Agent': 'kms-collection-data-build' };
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 3;   // 2: each answer is [fx, rg, roles]; 3: role rules changed
 const DAY = 86400000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,16 +47,67 @@ function fxOf(x) {
   ownText(x.text).forEach((t) => parts.push('x:' + t));
   return crypto.createHash('sha1').update(parts.join('|')).digest('base64url').slice(0, 8);
 }
+// Roles (owner's plan: cards that do a similar job): rules on the card's own text, about 30 patterns. A guess that
+// backs up what the tournament lists say (scripts/meta.mjs), never the only reason for a suggestion.
+const ROLE_RULES = [
+  ['draw', /\bdraw (\d+|a|an|cards?|until|that many|up to)\b/],
+  ['hand-reset', /\b(each player|your opponent) shuffles (their|his or her) hand|shuffle your hand into your deck/],
+  ['hand-disrupt', /your opponent (reveals their hand|shuffles their hand|discards? .* from their hand)|choose .* cards? from your opponent s hand/],
+  ['search-pokemon', /search your deck for .*pokemon(?! tool)/],
+  ['search-basic', /search your deck for .*basic pokemon/],
+  ['search-evolution', /search your deck for .*(evolution|stage 1|stage 2) pokemon|evolves from/],
+  ['search-trainer', /search your deck for .*(item|supporter|trainer|tool|stadium) cards?/],
+  ['search-energy', /search your deck for .*energy/],
+  ['search-any', /search your deck for (a|up to \d+) cards?\b/],
+  ['look-top', /look at the top \d+ cards of your deck/],
+  ['energy-accel', /attach .*energy.* (from your (deck|discard pile|hand))|attach .*energy cards? from your (deck|discard)/],
+  ['energy-recover', /(put|return) .*energy.* from your discard pile into your hand/],
+  ['recover', /from your discard pile into your hand|shuffle .* from your discard pile into your deck/],
+  ['gust', /switch (in )?1 of your opponent s benched pokemon (with|to) (their|the) active|opponent s benched pokemon .* switch it with their active|switch out your opponent s active pokemon/],
+  ['switch', /switch your active pokemon with 1 of your benched|switch it with 1 of your benched pokemon|switch your active/],
+  ['retreat', /retreat cost .*(less|no retreat|is \d+ less)|has no retreat cost/],
+  ['heal', /heal (\d+|all) damage/],
+  ['energy-removal', /discard (an|1|2) energy from (1 of )?your opponent s/],
+  ['item-lock', /can t play any item cards/],
+  ['ability-lock', /(have no abilities|abilities .* have no effect)/],
+  ['spread', /damage (counters )?(to|on) (each of |1 of )?your opponent s benched pokemon/],
+  ['damage-boost', /(attacks used by|attacks of) .* do \d+ more damage|do \d+ more damage to your opponent s active/],
+  ['protect', /prevent all (damage|effects of attacks)|takes \d+ less damage/],
+  ['evolve-skip', /evolve (it|that pokemon|1 of your basic pokemon) .*(stage 2|skipping)|rare candy/],
+  ['mill', /discard the top \d+ cards? of your opponent s deck/],
+  ['bench-size', /maximum bench size|have up to 8 pokemon on their bench/],
+  ['prize-denial', /your opponent can t take any prize cards|takes 1 fewer prize/],
+  ['special-condition', /is now (asleep|confused|paralyzed|poisoned|burned)/],
+  ['tool-removal', /discard .*pokemon tools?/],
+  ['stadium-removal', /discard (a|the) stadium/]
+];
+function rolesOf(x) {
+  const out = [];
+  if (x.kind === 'trainer') (x.subtypes || []).forEach((t) => { const k = canon(t).replace(/^pokemon /, ''); if (/^(item|supporter|tool|stadium|ace spec)$/.test(k)) out.push(k.replace(' ', '-')); });
+  if (x.kind === 'energy') out.push((x.subtypes || []).some((t) => /special/i.test(t)) ? 'special-energy' : 'basic-energy');
+  if (x.kind === 'pokemon') {
+    const sub = (x.subtypes || []).map(canon);
+    out.push(sub.includes('basic') ? 'basic' : sub.includes('stage 2') ? 'stage-2' : sub.includes('stage 1') ? 'stage-1' : 'pokemon');
+    if (sub.some((t) => /^(ex|v|vmax|vstar|gx|mega)$/.test(t))) out.push('multi-prize');
+    if ((x.abilities || []).length) out.push('ability');
+  }
+  const text = [].concat((x.abilities || []).map((a) => a.text), (x.attacks || []).map((a) => a.text), x.kind === 'pokemon' ? [] : ownText(x.text)).map(canon).join(' | ');
+  ROLE_RULES.forEach(([role, re]) => { if (re.test(text)) out.push(role); });
+  return out.join(',');
+}
 function fromPtcg(c) {
   const kind = c.supertype === 'Pokémon' ? 'pokemon' : c.supertype === 'Energy' ? 'energy' : 'trainer';
-  return [fxOf({ kind, name: c.name, hp: c.hp, types: c.types, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules }), c.regulationMark || ''];
+  const x = { kind, name: c.name, hp: c.hp, types: c.types, subtypes: c.subtypes, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules };
+  return [fxOf(x), c.regulationMark || '', rolesOf(x)];
 }
 function fromDex(c) {
   const kind = c.category === 'Pokemon' ? 'pokemon' : c.category === 'Energy' ? 'energy' : 'trainer';
-  return [fxOf({ kind, name: c.name, hp: c.hp, types: c.types,
+  const x = { kind, name: c.name, hp: c.hp, types: c.types,
+    subtypes: [c.trainerType, c.energyType, c.stage, c.suffix].filter(Boolean),
     abilities: (c.abilities || []).map((a) => ({ name: a.name, text: a.effect })),
     attacks: (c.attacks || []).map((a) => ({ name: a.name, cost: a.cost, damage: a.damage, text: a.effect })),
-    text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/) }), c.regulationMark || ''];
+    text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/) };
+  return [fxOf(x), c.regulationMark || '', rolesOf(x)];
 }
 
 // sets: the build's sets ({ game, lang, name, date, cards: [{ id, no, sd }] }); previous: last night's card-text.json.
@@ -108,6 +162,7 @@ export async function addCardText(sets, previous) {
       if (!hit) continue;
       c.fx = hit[0]; withFx++;
       if (hit[1]) { c.rg = hit[1]; withRg++; }
+      if (hit[2]) c.ro = hit[2];
     }
   }
 
@@ -137,6 +192,7 @@ export async function addCardText(sets, previous) {
       if (!hit) continue;
       c.fx = hit[0]; withFx++;
       if (hit[1]) { c.rg = hit[1]; withRg++; }
+      if (hit[2]) c.ro = hit[2];
     }
   }
   // Reprint sets neither source has (Prize Pack Series, Jumbo cards…) print the original's number: a card with no fx
@@ -146,7 +202,7 @@ export async function addCardText(sets, previous) {
   ours.forEach((s) => s.cards.forEach((c) => {
     if (!c.fx) return;
     const k = base(c.n) + '|' + numKey(c.no), was = known[k];
-    known[k] = !was ? [c.fx, c.rg || ''] : was[0] === c.fx ? was : 'many';
+    known[k] = !was ? [c.fx, c.rg || '', c.ro || ''] : was[0] === c.fx ? was : 'many';
   }));
   let borrowed = 0;
   // (not Jumbo / oversize cards: they can't be played in a deck)
@@ -156,6 +212,7 @@ export async function addCardText(sets, previous) {
     if (!hit || hit === 'many') return;
     c.fx = hit[0]; withFx++; borrowed++;
     if (hit[1]) { c.rg = hit[1]; withRg++; }
+    if (hit[2]) c.ro = hit[2];
   }));
   // Keep last night's answers for sets not read tonight (a source that was down)
   Object.keys(prev.ptcg).forEach((id) => { if (!out.ptcg[id]) out.ptcg[id] = prev.ptcg[id]; });

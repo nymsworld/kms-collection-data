@@ -15,6 +15,8 @@
 //   card-text.json         what pokemontcg.io / TCGdex answered for each English Pokémon card's fx (game text hash) and
 //                          rg (regulation mark), kept between nights (scripts/card-text.mjs)
 //   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
+//   meta-pokemon.json      what Standard decks play in online tournaments (Limitless TCG), by archetype, with
+//                          substitutes and card roles (scripts/meta.mjs; raw lists kept in .cache/meta, not published)
 //
 // Usage: node scripts/build-data.mjs [--card-api <folder or URL>] [--out out/data] [--previous <URL>] [--games a,b]
 //   --card-api defaults to Card.api on GitHub; a local folder (../Card.api) is faster for testing.
@@ -32,6 +34,7 @@ import { productCollector, addCardPictures, catalogPicture, writePictures } from
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
 import { addCardText, writeCardText } from './card-text.mjs';
+import { buildMeta } from './meta.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -899,7 +902,7 @@ async function main() {
   let bytes = 0;
   for (const s of all) {
     bytes += writeJson(path.join(OUT, 'sets', s.key + '.json'), { k: s.key, game: s.game, name: s.name, lang: s.lang, series: s.series, date: s.date,
-      cards: s.cards.map((c) => { const x = Object.assign({}, c); delete x.fromKms; return x; }) });
+      cards: s.cards.map((c) => { const x = Object.assign({}, c); delete x.fromKms; delete x.ro; return x; }) });
   }
   const builtAt = new Date().toISOString();
   // Joined cards and sets (see MOVED), with last night's still missing (so an old ID keeps working after one night)
@@ -916,6 +919,14 @@ async function main() {
   writePictures(path.join(OUT, 'pictures.json'), pictures);
   writeCardText(path.join(OUT, 'card-text.json'), cardText);
   fs.copyFileSync(path.join(ROOT, 'formats.json'), path.join(OUT, 'formats.json'));
+  // Tournament numbers for the decks' upgrade suggestions (Pokémon, Standard): a night Limitless doesn't answer keeps
+  // last night's file
+  if (gamesOut.some((g) => g.id === 'pokemon')) {
+    const formats = JSON.parse(fs.readFileSync(path.join(ROOT, 'formats.json'), 'utf8'));
+    let meta = await buildMeta(all, formats, path.join(ROOT, '.cache', 'meta')).catch((e) => { console.warn('  meta: ' + e.message); return null; });
+    if (!meta) meta = await getText(PREVIOUS + '/data/meta-pokemon.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    if (meta) writeJson(path.join(OUT, 'meta-pokemon.json'), meta);
+  }
 
   // One compact table per game: string lists, then one row per card
   const setIndex = {};

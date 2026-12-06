@@ -42,6 +42,14 @@ jobs:
           key: pictures-${{ github.run_id }}
           restore-keys: pictures-
 
+      # Tournament lists read from Limitless so far (scripts/meta.mjs): each night reads only the new tournaments
+      - name: Restore Tournament Lists
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/meta
+          key: meta-${{ github.run_id }}
+          restore-keys: meta-
+
       - name: Build Card Data
         run: node scripts/build-data.mjs
 
@@ -51,6 +59,13 @@ jobs:
         with:
           path: .cache/pictures
           key: pictures-${{ github.run_id }}
+
+      - name: Save Tournament Lists
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/meta
+          key: meta-${{ github.run_id }}
 
       - name: Add Headers
         run: node scripts/headers.mjs

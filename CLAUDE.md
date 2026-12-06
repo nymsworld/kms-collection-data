@@ -78,7 +78,18 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   else TCGdex card by card for English sets pokemontcg.io doesn't have yet (by name). Answers kept in the published
   `card-text.json` and re-read for sets under 120 days old or answers over 30 days (TCGdex misses: weekly).
   pokemontcg.io's `legalities` lag rotations, so Standard comes from **`formats.json` (repo root, kept by hand: the
-  Standard regulation marks; change it at each rotation)**, copied to the data site.
+  Standard regulation marks; change it at each rotation)**, copied to the data site. Also each card's `ro` (roles
+  from its text by ~30 rules, `rolesOf`), published only in meta-pokemon.json.
+- `scripts/meta.mjs` (same plan, phase 3): `meta-pokemon.json` from Limitless's open API (play.limitlesstcg.com/api,
+  no key: owner's choice; it allows 50 calls in 5 minutes and says so in a `RateLimit` header, which `api()` follows).
+  Finished online Standard tournaments of 32+ players (not BANLIST / GLC events) in the window: the last 4 weeks, or
+  since the newest Standard set's release if later (owner's choice). Each tournament's standings are read once into
+  `.cache/meta/lists.json` (actions/cache, never published; the first night reads the whole window, ~15 minutes).
+  List lines → our card → `fx` (printed set codes are learned from the lists: the set where that number has that
+  name), basic Energy as `energy:<type>`, else `n:<name>`. Per archetype (10+ lists; Limitless's own label): each card's
+  inclusion, usual count, lift (good lists = 60%+ wins or a top-eighth placing), newer weeks weigh more; substitutes
+  (rarely together, same company: co-occurrence ratio + cosine of context); roles of Standard cards; the learned codes.
+  A night Limitless doesn't answer keeps the lists read before, else last night's file.
 - `.github/workflows/build-data.yml`: nightly at 10:45 UTC, deploys `out/` to the Pages project
   `kms-collection-data`. A failing source fails the run: the live data stays on the last good night.
 - Local test: `node scripts/build-data.mjs --card-api ../Card.api --games pokemon` (any subset of games).
