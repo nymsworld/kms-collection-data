@@ -17,7 +17,7 @@ import fs from 'node:fs';
 const RAW = 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/';
 const DEX = 'https://api.tcgdex.net/v2/en/';
 const UA = { 'User-Agent': 'kms-collection-data-build' };
-const CACHE_VERSION = 4;   // 2: each answer is [fx, rg, roles]; 3: role rules changed; 4: + effect (effectOf)
+const CACHE_VERSION = 5;   // 2: each answer is [fx, rg, roles]; 3: role rules changed; 4: + effect (effectOf); 5: + works (worksOf)
 const DAY = 86400000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -108,19 +108,102 @@ function effectOf(x) {
     .join(' ').replace(/\bstage [12]\b/g, ' ').replace(/\b1 of (your|their|his or her|its)\b/g, ' ');
   return ((t.match(/\d+/g) || []).map(Number).sort((a, b) => a - b).join('.')) + (/\b(flip|coin)\b/.test(t) ? 'c' : '');
 }
+// What a card needs and gives (owner's plan phase 6, Dec 5 2026: "works with" before any tournament lists), read from
+// its text by rules, one sentence at a time. Short keys the app matches (kms-collection web/js/screens/decks.js,
+// `WORKS_MEETS`):
+//   n  needs (soft, weighted by the deck's count): energy:<type> (colored attack costs), accel (an attack costing 3+,
+//      or counting attached Energy), switch (retreat 3+), evolve-skip (Stage 2), search-evolution (Stage 1 / 2),
+//      discard-energy[:<type>] (attaches or counts Energy in the discard pile), bench (counts Benched Pokémon), tool,
+//      stadium, draw (counts cards in hand), discard (counts cards in the discard pile), special-condition
+//   h  hard needs (the card does nothing without them): type:<type> ("your Fire Pokémon"), stage-2 (Rare Candy),
+//      ancient, future, tera
+//   g  gives: the role jobs (ROLE_RULES), accel:<type|any>:<deck|discard|hand>, discard-energy, discard, tool,
+//      stadium, ancient / future / tera (a Pokémon's own tag), energy:<type> (basic Energy)
+//   e  evolves from (name), t  type (a Pokémon's first type, a basic Energy's), k  kind (rolesOf's first role)
+// Lists as comma strings; null when there's nothing to say.
+const TYPES = 'grass|fire|water|lightning|psychic|fighting|darkness|metal|fairy|dragon|colorless';
+const ETYPES = 'grass|fire|water|lightning|psychic|fighting|darkness|metal|fairy';
+const sentences = (s) => String(s == null ? '' : s).split(/(?<=[.!?])\s+|\n+/).map(canon).filter(Boolean);
+const DISCARD_E = new RegExp('\\bdiscard (an?|\\d+|up to \\d+|all|any amount of|1 or more|that many)? ?(basic )?((' + ETYPES + ') )?energy( cards?)? (from (your hand|this pokemon|1 of your pokemon|your pokemon|each of your)|attached to (this|your|1 of your))');
+const DISCARD_ANY = /\bdiscard (\d+|up to \d+|a|an|any number of|any amount of)? ?(other )?cards? from your hand|discard the top \d+ cards? of your deck|discard your hand/;
+function worksOf(x, roles) {
+  const needs = new Set(), hard = new Set(), gives = new Set();
+  const sub = (x.subtypes || []).map((s) => canon(s).replace(/\s+/g, ''));
+  const own = x.kind === 'pokemon' ? [] : (x.text || []).flatMap(sentences).filter((t) => !BOILERPLATE.test(t));
+  const ability = (x.abilities || []).flatMap((a) => sentences(a.text));
+  const attack = (x.attacks || []).flatMap((a) => sentences(a.text));
+  const r = String(roles || '').split(','), kind = r[0];
+  r.slice(1).forEach((j) => { if (j && !/^(ace-spec|multi-prize|ability|basic|stage-[12]|pokemon|item|supporter|tool|stadium)$/.test(j)) gives.add(j); });
+  const typeIn = (t) => { const m = new RegExp('\\b(' + ETYPES + ') energy').exec(t); return m ? m[1] : ''; };
+  own.concat(ability, attack).forEach((t) => {
+    // Energy put into play: from where, of which type
+    if (/\battach/.test(t) && /\benergy\b/.test(t) && !/attach (a |this )?pokemon tool|attach this card/.test(t) && !/opponent s (deck|discard|hand)/.test(t)) {
+      const from = /(your|their) discard pile/.test(t) ? 'discard' : /search your deck|from (your|the top of your|their) deck|top \d+ cards? of your deck/.test(t) ? 'deck' : /from (your|their) hand/.test(t) ? 'hand' : '';
+      if (from) {
+        const ty = typeIn(t) || 'any';
+        gives.add('accel:' + ty + ':' + from);
+        if (from === 'discard') needs.add('discard-energy' + (ty !== 'any' ? ':' + ty : ''));
+      }
+    }
+    if (DISCARD_E.test(t)) gives.add('discard-energy');
+    if (DISCARD_ANY.test(t)) gives.add('discard');
+    if (new RegExp('for each (basic )?((' + ETYPES + ') )?energy( cards?)? in your discard pile').test(t)) needs.add('discard-energy');
+    else if (/for each .*cards? in your discard pile|for each pokemon in your discard pile/.test(t)) needs.add('discard');
+    if (x.kind === 'pokemon') {
+      if (/for each (\w+ )?energy attached to (this pokemon|all of your pokemon|your pokemon)/.test(t)) needs.add('accel');
+      if (/for each of your benched pokemon/.test(t)) needs.add('bench');
+      if (/pokemon tool attached to (it|this pokemon)|has a pokemon tool attached/.test(t)) needs.add('tool');
+      if (/stadium (card )?is in play|if there is (a|any) stadium/.test(t)) needs.add('stadium');
+      if (/for each card in your hand/.test(t)) needs.add('draw');
+      if (/(opponent s active pokemon|defending pokemon) is (poisoned|burned|asleep|confused|paralyzed)|affected by a special condition/.test(t)) needs.add('special-condition');
+    }
+  });
+  // "your Fire Pokémon", "Ancient Pokémon" in a Trainer's or an Ability's text: it works only with those
+  own.concat(ability).forEach((t) => {
+    const re = new RegExp('\\b(' + ETYPES + '|dragon) pokemon\\b', 'g');
+    let m;
+    while ((m = re.exec(t))) hard.add('type:' + m[1]);
+    ['ancient', 'future', 'tera'].forEach((k) => { if (new RegExp('\\b' + k + ' pokemon\\b').test(t)) hard.add(k); });
+  });
+  let type = '';
+  if (x.kind === 'pokemon') {
+    type = canon((x.types || [])[0]);
+    (x.attacks || []).forEach((a) => {
+      const cost = (a.cost || []).map(canon).filter((c) => c && c !== 'free');
+      cost.forEach((ty) => { if (ty !== 'colorless') needs.add('energy:' + ty); });
+      if (cost.length >= 3) needs.add('accel');
+    });
+    if ((x.retreat || 0) >= 3) needs.add('switch');
+    if (sub.includes('stage2')) { needs.add('evolve-skip'); needs.add('search-evolution'); }
+    else if (sub.includes('stage1')) needs.add('search-evolution');
+    ['ancient', 'future', 'tera'].forEach((k) => { if (sub.includes(k)) gives.add(k); });
+  } else {
+    if (kind === 'tool' || kind === 'stadium') gives.add(kind);
+    // Rare Candy: "…a Stage 2 card that evolves from it" isn't a search
+    if (gives.has('evolve-skip')) { hard.add('stage-2'); gives.delete('search-evolution'); }
+    if (kind === 'basic-energy') { const ty = typeIn(canon(x.name)); if (ty) { type = ty; gives.add('energy:' + ty); } }
+  }
+  const w = { n: [...needs].join(','), h: [...hard].join(','), g: [...gives].join(','), e: x.evolvesFrom || '', t: type, k: kind };
+  Object.keys(w).forEach((k) => { if (!w[k]) delete w[k]; });
+  return Object.keys(w).length ? w : null;
+}
 function fromPtcg(c) {
   const kind = c.supertype === 'Pokémon' ? 'pokemon' : c.supertype === 'Energy' ? 'energy' : 'trainer';
-  const x = { kind, name: c.name, hp: c.hp, types: c.types, subtypes: c.subtypes, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules };
-  return [fxOf(x), c.regulationMark || '', rolesOf(x), effectOf(x)];
+  const x = { kind, name: c.name, hp: c.hp, types: c.types, subtypes: c.subtypes, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules,
+    retreat: c.convertedRetreatCost || (c.retreatCost || []).length, evolvesFrom: c.evolvesFrom };
+  const roles = rolesOf(x);
+  return [fxOf(x), c.regulationMark || '', roles, effectOf(x), worksOf(x, roles)];
 }
 function fromDex(c) {
   const kind = c.category === 'Pokemon' ? 'pokemon' : c.category === 'Energy' ? 'energy' : 'trainer';
   const x = { kind, name: c.name, hp: c.hp, types: c.types,
-    subtypes: [c.trainerType, c.energyType, c.stage, c.suffix].filter(Boolean),
+    // TCGdex writes stages as "Stage1" / "Stage2"
+    subtypes: [c.trainerType, c.energyType, String(c.stage || '').replace(/^stage\s*(\d)$/i, 'Stage $1'), c.suffix].filter(Boolean),
     abilities: (c.abilities || []).map((a) => ({ name: a.name, text: a.effect })),
     attacks: (c.attacks || []).map((a) => ({ name: a.name, cost: a.cost, damage: a.damage, text: a.effect })),
-    text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/) };
-  return [fxOf(x), c.regulationMark || '', rolesOf(x), effectOf(x)];
+    text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/), retreat: c.retreat, evolvesFrom: c.evolveFrom };
+  const roles = rolesOf(x);
+  return [fxOf(x), c.regulationMark || '', roles, effectOf(x), worksOf(x, roles)];
 }
 
 // sets: the build's sets ({ game, lang, name, date, cards: [{ id, no, sd }] }); previous: last night's card-text.json.
@@ -178,6 +261,7 @@ export async function addCardText(sets, previous) {
       if (hit[1]) { c.rg = hit[1]; withRg++; }
       if (hit[2]) c.ro = hit[2];
       if (hit[3]) effect.set(c, hit[3]);
+      if (hit[4]) c.wk = hit[4];
     }
   }
 
@@ -209,6 +293,7 @@ export async function addCardText(sets, previous) {
       if (hit[1]) { c.rg = hit[1]; withRg++; }
       if (hit[2]) c.ro = hit[2];
       if (hit[3]) effect.set(c, hit[3]);
+      if (hit[4]) c.wk = hit[4];
     }
   }
   // Reprint sets neither source has (Prize Pack Series, Jumbo cards…) print the original's number: a card with no fx
@@ -218,7 +303,7 @@ export async function addCardText(sets, previous) {
   ours.forEach((s) => s.cards.forEach((c) => {
     if (!c.fx) return;
     const k = base(c.n) + '|' + numKey(c.no), was = known[k];
-    known[k] = !was ? [c.fx, c.rg || '', c.ro || '', effect.get(c) || ''] : was[0] === c.fx ? was : 'many';
+    known[k] = !was ? [c.fx, c.rg || '', c.ro || '', effect.get(c) || '', c.wk || null] : was[0] === c.fx ? was : 'many';
   }));
   let borrowed = 0;
   // (not Jumbo / oversize cards: they can't be played in a deck)
@@ -230,6 +315,7 @@ export async function addCardText(sets, previous) {
     if (hit[1]) { c.rg = hit[1]; withRg++; }
     if (hit[2]) c.ro = hit[2];
     if (hit[3]) effect.set(c, hit[3]);
+    if (hit[4]) c.wk = hit[4];
   }));
   // Trainers and Energy: one card per name and effect (owner, Dec 5, 2026: "the old Boss's Orders is the same and
   // legal"; the handbook's reprint rule, effectOf). Their wording changes between printings (Boss's Orders has three),
@@ -250,3 +336,33 @@ export async function addCardText(sets, previous) {
 }
 
 export function writeCardText(file, value) { fs.writeFileSync(file, JSON.stringify(value)); }
+
+// works-pokemon.json (phase 6): what every Standard-legal card needs and gives, from its text alone (worksOf), so the
+// app's decks can suggest cards that work together before any tournament list plays them. Independent of Limitless:
+// built every night from the cards' text. Keys as in meta-pokemon.json: the card's fx, 'energy:<type>' for basic
+// Energy. sets: the build's sets after addCardText (fx / rg / ro / wk on the cards); formats: the repo's formats.json.
+export function buildWorks(sets, formats) {
+  const marks = (formats && formats.standard && formats.standard.marks) || [];
+  const base = (n) => String(n || '').replace(/\s*[\[(].*$/, '').replace(/\s+-\s+.*$/, '').trim();
+  const cards = {}, legal = new Set();
+  let pokemon = 0;
+  const english = sets.filter((s) => s.game === 'pokemon' && s.lang === 'en' && !/jumbo|oversize/i.test(s.name));
+  // A card is legal when any printing has a Standard mark (an older printing of a reprint counts as the same card)
+  english.forEach((s) => s.cards.forEach((c) => { if (c.fx && marks.includes(c.rg)) legal.add(c.fx); }));
+  for (const s of english) {
+    for (const c of s.cards) {
+      if (c.sd || !c.fx || !c.wk) continue;
+      const energy = c.wk.k === 'basic-energy';
+      if (!energy && !legal.has(c.fx)) continue;
+      const key = energy ? (c.wk.t ? 'energy:' + c.wk.t : null) : c.fx;
+      if (!key) continue;
+      const w = c.wk, was = cards[key];
+      if (was) { if (s.date && (!was[7] || s.date < was[7])) was[7] = s.date; continue; }
+      cards[key] = [energy ? 'Basic ' + w.t[0].toUpperCase() + w.t.slice(1) + ' Energy' : base(c.n), w.k || '', w.t || '', w.n || '', w.h || '', w.g || '', w.e || '', s.date || ''];
+      if (w.k && /^(basic|stage-[12]|pokemon)$/.test(w.k)) pokemon++;
+    }
+  }
+  console.log('  works: ' + Object.keys(cards).length + ' Standard cards (' + pokemon + ' Pokémon) with needs / gives from their text');
+  return { builtAt: new Date().toISOString(), marks, source: 'card text (pokemontcg.io, TCGdex), read by rules: not tournament results',
+    cols: ['name', 'kind', 'type', 'needs', 'hard', 'gives', 'evolvesFrom', 'firstDate'], cards };
+}

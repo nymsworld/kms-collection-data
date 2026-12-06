@@ -84,6 +84,16 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   pokemontcg.io's `legalities` lag rotations, so Standard comes from **`formats.json` (repo root, kept by hand: the
   Standard regulation marks; change it at each rotation)**, copied to the data site. Also each card's `ro` (roles
   from its text by ~30 rules, `rolesOf`), published only in meta-pokemon.json.
+  **Works** (phase 6, Dec 5, 2026): `worksOf` reads what each card **needs** (colored attack costs → `energy:<type>`,
+  `accel` for 3+ Energy attacks, `switch` for retreat 3+, Stage 1 / 2 → `search-evolution` / `evolve-skip`, Energy in
+  the discard pile, a Tool, a Stadium…), its **hard** needs (`type:<type>` from "your Fire Pokémon", `stage-2` for Rare
+  Candy, `ancient` / `future` / `tera`) and what it **gives** (its roles, `accel:<type|any>:<deck|discard|hand>`,
+  `discard-energy`, `discard`, `tool`, `stadium`, its Ancient / Future / Tera tag, basic Energy's type), plus
+  `evolvesFrom`, one sentence at a time (the keys are listed above `worksOf`; the app's `WORKS_MEETS` in decks.js
+  matches them: keep both the same). `buildWorks` publishes **`works-pokemon.json`** (~200 KB, every Standard card
+  by fx and basic Energy as `energy:<type>`: name, kind, type, needs, hard, gives, evolvesFrom, first release date)
+  every night, with or without Limitless; the app downloads it only with "Suggest upgrades" on. The set files don't
+  carry it (`wk` is deleted like `ro`).
 - `scripts/meta.mjs` (same plan, phase 3): `meta-pokemon.json` from Limitless's open API (play.limitlesstcg.com/api,
   no key: owner's choice; it allows 50 calls in 5 minutes and says so in a `RateLimit` header, which `api()` follows).
   Finished online Standard tournaments of 32+ players (not BANLIST / GLC events) in the window: the last 4 weeks, or

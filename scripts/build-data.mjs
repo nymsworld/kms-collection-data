@@ -19,6 +19,8 @@
 //   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
 //   meta-pokemon.json      what Standard decks play in online tournaments (Limitless TCG), by archetype, with
 //                          substitutes and card roles (scripts/meta.mjs; raw lists kept in .cache/meta, not published)
+//   works-pokemon.json     what every Standard card needs and gives, read from its text alone (scripts/card-text.mjs
+//                          buildWorks): the decks' "works with" suggestions for cards no tournament list plays yet
 //
 // Usage: node scripts/build-data.mjs [--card-api <folder or URL>] [--out out/data] [--previous <URL>] [--games a,b]
 //   --card-api defaults to Card.api on GitHub; a local folder (../Card.api) is faster for testing.
@@ -36,7 +38,7 @@ import { buildCommander } from './commander.mjs';
 import { productCollector, addCardPictures, catalogPicture, writePictures } from './images.mjs';
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
-import { addCardText, writeCardText } from './card-text.mjs';
+import { addCardText, writeCardText, buildWorks } from './card-text.mjs';
 import { buildMeta } from './meta.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -905,7 +907,7 @@ async function main() {
   let bytes = 0;
   for (const s of all) {
     bytes += writeJson(path.join(OUT, 'sets', s.key + '.json'), { k: s.key, game: s.game, name: s.name, lang: s.lang, series: s.series, date: s.date,
-      cards: s.cards.map((c) => { const x = Object.assign({}, c); delete x.fromKms; delete x.ro; return x; }) });
+      cards: s.cards.map((c) => { const x = Object.assign({}, c); delete x.fromKms; delete x.ro; delete x.wk; return x; }) });
   }
   const builtAt = new Date().toISOString();
   // Joined cards and sets (see MOVED), with last night's still missing (so an old ID keeps working after one night)
@@ -922,6 +924,10 @@ async function main() {
   writePictures(path.join(OUT, 'pictures.json'), pictures);
   writeCardText(path.join(OUT, 'card-text.json'), cardText);
   fs.copyFileSync(path.join(ROOT, 'formats.json'), path.join(OUT, 'formats.json'));
+  // What Standard cards need and give, from their text (phase 6): built every night, with or without Limitless
+  if (gamesOut.some((g) => g.id === 'pokemon')) {
+    writeJson(path.join(OUT, 'works-pokemon.json'), buildWorks(all, JSON.parse(fs.readFileSync(path.join(ROOT, 'formats.json'), 'utf8'))));
+  }
   // Tournament numbers for the decks' upgrade suggestions (Pokémon, Standard): a night Limitless doesn't answer keeps
   // last night's file
   if (gamesOut.some((g) => g.id === 'pokemon')) {
