@@ -94,6 +94,13 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   inclusion, usual count, lift (good lists = 60%+ wins or a top-eighth placing), newer weeks weigh more; substitutes
   (rarely together, same company: co-occurrence ratio + cosine of context); roles of Standard cards; the learned codes.
   A night Limitless doesn't answer keeps the lists read before, else last night's file.
+- `scripts/commander.mjs` (owner's request, Dec 6 2026): `magic-commander.json` for the app's Commander deck check,
+  from Scryfall's free bulk data (the daily "Oracle Cards" file, ~25 MB gzipped, one download a night; never per-card
+  calls): each card name's color identity (names grouped by identity, '' = colorless; Scryfall's `color_identity`
+  counts rules-text mana symbols, color indicators and both faces) and the Commander banned list
+  (`legalities.commander`), so the ban list follows the official one with no hand-kept list. Only cards legal or banned
+  in Commander. Names use the app's `magicName()` (decks.js; keep the two the same). ~630 KB (~230 KB gzipped); a night
+  Scryfall doesn't answer keeps last night's file. Scryfall has no "banned as commander" field (none on the list now).
 - `.github/workflows/build-data.yml`: nightly at 10:45 UTC, deploys `out/` to the Pages project
   `kms-collection-data`. A failing source fails the run: the live data stays on the last good night.
 - Local test: `node scripts/build-data.mjs --card-api ../Card.api --games pokemon` (any subset of games).

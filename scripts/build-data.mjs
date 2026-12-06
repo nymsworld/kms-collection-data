@@ -14,6 +14,8 @@
 //   pictures.json          pictures for cards TCGplayer has none for, and what outside sources answered (scripts/images.mjs)
 //   card-text.json         what pokemontcg.io / TCGdex answered for each English Pokémon card's fx (game text hash) and
 //                          rg (regulation mark), kept between nights (scripts/card-text.mjs)
+//   magic-commander.json   each Magic card name's color identity and the Commander banned list, from Scryfall's bulk
+//                          data (scripts/commander.mjs), for the app's Commander deck check
 //   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
 //   meta-pokemon.json      what Standard decks play in online tournaments (Limitless TCG), by archetype, with
 //                          substitutes and card roles (scripts/meta.mjs; raw lists kept in .cache/meta, not published)
@@ -30,6 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { buildCommander } from './commander.mjs';
 import { productCollector, addCardPictures, catalogPicture, writePictures } from './images.mjs';
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
@@ -926,6 +929,12 @@ async function main() {
     let meta = await buildMeta(all, formats, path.join(ROOT, '.cache', 'meta')).catch((e) => { console.warn('  meta: ' + e.message); return null; });
     if (!meta) meta = await getText(PREVIOUS + '/data/meta-pokemon.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
     if (meta) writeJson(path.join(OUT, 'meta-pokemon.json'), meta);
+  }
+  // Commander color identity and banned list (Scryfall's bulk data): a night Scryfall doesn't answer keeps last night's
+  if (gamesOut.some((g) => g.id === 'magic')) {
+    let cmd = await buildCommander().catch((e) => { console.warn('  commander: ' + e.message); return null; });
+    if (!cmd) cmd = await getText(PREVIOUS + '/data/magic-commander.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    if (cmd) writeJson(path.join(OUT, 'magic-commander.json'), cmd);
   }
 
   // One compact table per game: string lists, then one row per card
