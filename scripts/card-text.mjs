@@ -17,7 +17,7 @@ import fs from 'node:fs';
 const RAW = 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/';
 const DEX = 'https://api.tcgdex.net/v2/en/';
 const UA = { 'User-Agent': 'kms-collection-data-build' };
-const CACHE_VERSION = 3;   // 2: each answer is [fx, rg, roles]; 3: role rules changed
+const CACHE_VERSION = 4;   // 2: each answer is [fx, rg, roles]; 3: role rules changed; 4: + effect (effectOf)
 const DAY = 86400000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,10 +95,23 @@ function rolesOf(x) {
   ROLE_RULES.forEach(([role, re]) => { if (re.test(text)) out.push(role); });
   return out.join(',');
 }
+// A Trainer's / Energy's effect in short: the numbers in its own text (in order of size) and whether it flips a coin.
+// The tournament handbook (4.1.3) counts an older printing as the same card when its name is identical and its text
+// "functionally identical": reworded printings keep their numbers (Boss's Orders, Copycat), different effects mostly
+// don't (Rainbow Energy's "1 damage counter" / "10 damage", Base Set Potion's "2 damage counters" / "Heal 30 damage",
+// the old Energy Retrieval's "trade 1 … for up to 2"), and the old Pokémon Catcher had no coin flip. Left out as
+// wording: reminder text in brackets (Ultra Ball's "If you can't discard 2 cards…"), "Stage 1/2" (SV Rare Candy adds
+// "skipping the Stage 1") and "1 of your / their" (old Switch, Repel).
+function effectOf(x) {
+  if (x.kind === 'pokemon') return '';
+  const t = ownText((x.text || []).map((l) => String(l == null ? '' : l).replace(/\([^)]*\)/g, ' ')))
+    .join(' ').replace(/\bstage [12]\b/g, ' ').replace(/\b1 of (your|their|his or her|its)\b/g, ' ');
+  return ((t.match(/\d+/g) || []).map(Number).sort((a, b) => a - b).join('.')) + (/\b(flip|coin)\b/.test(t) ? 'c' : '');
+}
 function fromPtcg(c) {
   const kind = c.supertype === 'Pokémon' ? 'pokemon' : c.supertype === 'Energy' ? 'energy' : 'trainer';
   const x = { kind, name: c.name, hp: c.hp, types: c.types, subtypes: c.subtypes, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules };
-  return [fxOf(x), c.regulationMark || '', rolesOf(x)];
+  return [fxOf(x), c.regulationMark || '', rolesOf(x), effectOf(x)];
 }
 function fromDex(c) {
   const kind = c.category === 'Pokemon' ? 'pokemon' : c.category === 'Energy' ? 'energy' : 'trainer';
@@ -107,7 +120,7 @@ function fromDex(c) {
     abilities: (c.abilities || []).map((a) => ({ name: a.name, text: a.effect })),
     attacks: (c.attacks || []).map((a) => ({ name: a.name, cost: a.cost, damage: a.damage, text: a.effect })),
     text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/) };
-  return [fxOf(x), c.regulationMark || '', rolesOf(x)];
+  return [fxOf(x), c.regulationMark || '', rolesOf(x), effectOf(x)];
 }
 
 // sets: the build's sets ({ game, lang, name, date, cards: [{ id, no, sd }] }); previous: last night's card-text.json.
@@ -147,6 +160,7 @@ export async function addCardText(sets, previous) {
   // none goes by its name
   const ours = sets.filter((s) => s.game === 'pokemon' && s.lang === 'en');
   const noPtcg = [];
+  const effect = new Map();   // card → effectOf answer, for the Trainer / Energy fx below (not published)
   let withFx = 0, withRg = 0;
   for (const s of ours) {
     const prefixes = {};
@@ -163,6 +177,7 @@ export async function addCardText(sets, previous) {
       c.fx = hit[0]; withFx++;
       if (hit[1]) { c.rg = hit[1]; withRg++; }
       if (hit[2]) c.ro = hit[2];
+      if (hit[3]) effect.set(c, hit[3]);
     }
   }
 
@@ -193,6 +208,7 @@ export async function addCardText(sets, previous) {
       c.fx = hit[0]; withFx++;
       if (hit[1]) { c.rg = hit[1]; withRg++; }
       if (hit[2]) c.ro = hit[2];
+      if (hit[3]) effect.set(c, hit[3]);
     }
   }
   // Reprint sets neither source has (Prize Pack Series, Jumbo cards…) print the original's number: a card with no fx
@@ -202,7 +218,7 @@ export async function addCardText(sets, previous) {
   ours.forEach((s) => s.cards.forEach((c) => {
     if (!c.fx) return;
     const k = base(c.n) + '|' + numKey(c.no), was = known[k];
-    known[k] = !was ? [c.fx, c.rg || '', c.ro || ''] : was[0] === c.fx ? was : 'many';
+    known[k] = !was ? [c.fx, c.rg || '', c.ro || '', effect.get(c) || ''] : was[0] === c.fx ? was : 'many';
   }));
   let borrowed = 0;
   // (not Jumbo / oversize cards: they can't be played in a deck)
@@ -213,15 +229,18 @@ export async function addCardText(sets, previous) {
     c.fx = hit[0]; withFx++; borrowed++;
     if (hit[1]) { c.rg = hit[1]; withRg++; }
     if (hit[2]) c.ro = hit[2];
+    if (hit[3]) effect.set(c, hit[3]);
   }));
-  // Trainers and Energy: one card per name (owner, Dec 5, 2026: "the old Boss's Orders is the same and legal"). Their
-  // wording changes between printings (Boss's Orders has three), which would split a card in the counts, the
-  // Standard check (a reprint makes the older printings legal) and the tournament numbers
+  // Trainers and Energy: one card per name and effect (owner, Dec 5, 2026: "the old Boss's Orders is the same and
+  // legal"; the handbook's reprint rule, effectOf). Their wording changes between printings (Boss's Orders has three),
+  // which would split a card in the counts, the Standard check (a reprint makes the older printings legal) and the
+  // tournament numbers. Basic Energy: by name alone
   let byName = 0;
   ours.forEach((s) => s.cards.forEach((c) => {
     const kind = c.fx && String(c.ro || '').split(',')[0];
     if (!/^(item|supporter|tool|stadium|special-energy|basic-energy)$/.test(kind || '')) return;
-    c.fx = crypto.createHash('sha1').update('trainer|' + base(c.n)).digest('base64url').slice(0, 8); byName++;
+    const eff = kind === 'basic-energy' ? '' : '|' + (effect.get(c) || '');
+    c.fx = crypto.createHash('sha1').update('trainer|' + base(c.n) + eff).digest('base64url').slice(0, 8); byName++;
   }));
   // Keep last night's answers for sets not read tonight (a source that was down)
   Object.keys(prev.ptcg).forEach((id) => { if (!out.ptcg[id]) out.ptcg[id] = prev.ptcg[id]; });
