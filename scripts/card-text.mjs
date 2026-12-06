@@ -1,0 +1,167 @@
+// Card text facts for English Pokémon cards (owner's plan, Dec 4 2026: kms-collection docs/ideas/deck-upgrades.md,
+// phase 2). Each English Pokémon card gets:
+//   fx   a short hash of the card's game text (name, HP, types, abilities, attacks; a Trainer's or Energy's own text,
+//        not the play rules every card of its kind repeats): the same fx = the same card in play, whatever the
+//        printing, so the app's decks can count a reprint as the card a list names
+//   rg   the regulation mark (D…J; none on older cards and basic Energy): Standard legality, with formats.json
+// From pokemontcg.io's data repo on GitHub (its card files), else TCGdex (new sets pokemontcg.io doesn't have yet).
+// What the sources answered is kept in the published card-text.json and re-read only when it may have changed: a set
+// newer than 120 days, an answer older than 30 days, or (TCGdex) a week for sets still missing.
+// pokemontcg.io's own `legalities` aren't used: they lag the rotations (G cards still say Standard after April 2026).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+const RAW = 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/';
+const DEX = 'https://api.tcgdex.net/v2/en/';
+const UA = { 'User-Agent': 'kms-collection-data-build' };
+const CACHE_VERSION = 1;
+const DAY = 86400000;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function json(url, tries = 3) {
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60000), headers: UA });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(url + ' answered ' + res.status);
+      return await res.json();
+    } catch (e) { if (i >= tries) throw e; await sleep(3000 * (i + 1)); }
+  }
+}
+function norm(s) { return String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ''); }
+function numKey(n) { return String(n || '').split('/')[0].toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/^0+(?=\d)/, ''); }
+// Text to compare: lower case, no accents, punctuation as spaces (the two sources write ×2 / x2, quotes, dashes apart)
+function canon(s) { return String(s == null ? '' : s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+// Play rules printed on every card of a kind (and changed in wording between eras), left out of a card's own text
+const BOILERPLATE = /^(you may play only|you can play only|you can t have more than|ace spec|pokemon (ex|v|vmax|vstar|gx|tool|tag team)\b.*rule|tera |this card stays|attach a pokemon tool|you may attach|you may play any number|when your pokemon|this stadium|whenever any player plays)/;
+function ownText(lines) { return (lines || []).map(canon).filter((t) => t && !BOILERPLATE.test(t)); }
+
+// The same shape from both sources, then a hash
+function fxOf(x) {
+  const parts = [canon(x.kind), canon(x.name), canon(x.hp), (x.types || []).map(canon).sort().join(',')];
+  (x.abilities || []).forEach((a) => parts.push('a:' + canon(a.name) + ':' + canon(a.text)));
+  (x.attacks || []).forEach((a) => parts.push('t:' + canon(a.name) + ':' + (a.cost || []).map(canon).sort().join(',') + ':' + canon(a.damage) + ':' + canon(a.text)));
+  ownText(x.text).forEach((t) => parts.push('x:' + t));
+  return crypto.createHash('sha1').update(parts.join('|')).digest('base64url').slice(0, 8);
+}
+function fromPtcg(c) {
+  const kind = c.supertype === 'Pokémon' ? 'pokemon' : c.supertype === 'Energy' ? 'energy' : 'trainer';
+  return [fxOf({ kind, name: c.name, hp: c.hp, types: c.types, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules }), c.regulationMark || ''];
+}
+function fromDex(c) {
+  const kind = c.category === 'Pokemon' ? 'pokemon' : c.category === 'Energy' ? 'energy' : 'trainer';
+  return [fxOf({ kind, name: c.name, hp: c.hp, types: c.types,
+    abilities: (c.abilities || []).map((a) => ({ name: a.name, text: a.effect })),
+    attacks: (c.attacks || []).map((a) => ({ name: a.name, cost: a.cost, damage: a.damage, text: a.effect })),
+    text: kind === 'pokemon' ? [] : String(c.effect || '').split(/\n+/) }), c.regulationMark || ''];
+}
+
+// sets: the build's sets ({ game, lang, name, date, cards: [{ id, no, sd }] }); previous: last night's card-text.json.
+// Puts fx / rg on the cards and returns tonight's card-text.json.
+export async function addCardText(sets, previous) {
+  const prev = previous && previous.v === CACHE_VERSION ? previous : { ptcg: {}, dex: {} };
+  const out = { v: CACHE_VERSION, ptcg: {}, dex: {} };
+  const now = Date.now(), today = new Date(now).toISOString().slice(0, 10);
+  const stale = (entry, date, maxAge) => !entry || !entry.at || now - Date.parse(entry.at) > maxAge || (date && now - Date.parse(date) < 120 * DAY);
+
+  let ptcgSets;
+  try { ptcgSets = (await json(RAW + 'sets/en.json')) || []; }
+  catch (e) { console.warn('  card text: pokemontcg.io set list: ' + e.message + ' (last night\'s answers)'); ptcgSets = null; }
+  const ptcgById = {}, ptcgByName = {};
+  (ptcgSets || Object.keys(prev.ptcg).map((id) => ({ id, name: prev.ptcg[id].name, releaseDate: prev.ptcg[id].date }))).forEach((s) => {
+    ptcgById[s.id] = s;
+    (ptcgByName[norm(s.name)] = ptcgByName[norm(s.name)] || []).push(s.id);
+  });
+  async function ptcgSet(id) {
+    if (out.ptcg[id]) return out.ptcg[id];
+    const s = ptcgById[id], old = prev.ptcg[id], date = s && String(s.releaseDate || '').replace(/\//g, '-');
+    if (!ptcgSets || !stale(old, date, 30 * DAY)) { out.ptcg[id] = old || { at: today, cards: {} }; return out.ptcg[id]; }
+    try {
+      const cards = (await json(RAW + 'cards/en/' + id + '.json')) || [];
+      const map = {};
+      cards.forEach((c) => { map[numKey(c.number)] = fromPtcg(c); });
+      out.ptcg[id] = { at: today, name: s.name, date, cards: map };
+    } catch (e) {
+      console.warn('  card text: pokemontcg.io ' + id + ': ' + e.message);
+      out.ptcg[id] = old || { at: '', cards: {} };
+    }
+    return out.ptcg[id];
+  }
+
+  // Our English Pokémon sets → pokemontcg.io sets: the card API's card IDs are pokemontcg.io's ("sv3-125"), so a card
+  // with one is looked up directly and the set's most common prefix serves its TCGplayer-numbered cards; a set with
+  // none goes by its name
+  const ours = sets.filter((s) => s.game === 'pokemon' && s.lang === 'en');
+  const noPtcg = [];
+  let withFx = 0, withRg = 0;
+  for (const s of ours) {
+    const prefixes = {};
+    s.cards.forEach((c) => { const m = /^([a-z0-9.]+)-([a-z0-9]+)$/i.exec(c.id); if (m && !/^tcg$/.test(m[1]) && ptcgById[m[1]]) prefixes[m[1]] = (prefixes[m[1]] || 0) + 1; });
+    let main = Object.keys(prefixes).sort((a, b) => prefixes[b] - prefixes[a])[0];
+    if (!main && ptcgByName[norm(s.name)]) main = ptcgByName[norm(s.name)][0];
+    if (!main) { if (s.date && s.date >= '2019-01-01' && s.cards.some((c) => !c.sd)) noPtcg.push(s); continue; }
+    const mainSet = await ptcgSet(main);
+    for (const c of s.cards) {
+      if (c.sd) continue;
+      const m = /^([a-z0-9.]+)-([a-z0-9]+)$/i.exec(c.id), own = m && ptcgById[m[1]] ? await ptcgSet(m[1]) : null;
+      const hit = (own && own.cards[numKey(m[2])]) || mainSet.cards[numKey(c.no)];
+      if (!hit) continue;
+      c.fx = hit[0]; withFx++;
+      if (hit[1]) { c.rg = hit[1]; withRg++; }
+    }
+  }
+
+  // New sets pokemontcg.io doesn't have yet: TCGdex, one card at a time (a few a second), by set name
+  let dexSets = null;
+  if (noPtcg.length) dexSets = await json(DEX + 'sets').catch((e) => { console.warn('  card text: TCGdex sets: ' + e.message); return null; });
+  for (const s of noPtcg) {
+    const ds = (dexSets || []).find((x) => norm(x.name) === norm(s.name));
+    const id = ds ? ds.id : null, old = id && prev.dex[id];
+    if (!id) continue;
+    let entry = old;
+    if (stale(old, null, 7 * DAY)) {
+      try {
+        const set = (await json(DEX + 'sets/' + encodeURIComponent(id))) || { cards: [] }, map = {};
+        for (const brief of set.cards || []) {
+          const c = await json(DEX + 'cards/' + encodeURIComponent(brief.id)).catch(() => null);
+          if (c) map[numKey(c.localId)] = fromDex(c);
+          await sleep(150);
+        }
+        entry = { at: today, name: s.name, cards: map };
+      } catch (e) { console.warn('  card text: TCGdex ' + id + ': ' + e.message); entry = old || null; }
+    }
+    if (!entry) continue;
+    out.dex[id] = entry;
+    for (const c of s.cards) {
+      const hit = !c.sd && entry.cards[numKey(c.no)];
+      if (!hit) continue;
+      c.fx = hit[0]; withFx++;
+      if (hit[1]) { c.rg = hit[1]; withRg++; }
+    }
+  }
+  // Reprint sets neither source has (Prize Pack Series, Jumbo cards…) print the original's number: a card with no fx
+  // takes the one of the English cards with the same name and number, when they all agree
+  const base = (n) => norm(String(n || '').replace(/\s*[\[(].*$/, '').replace(/\s+-\s+.*$/, '').replace(/\s+\d+\/\d+$/, ''));
+  const known = {};
+  ours.forEach((s) => s.cards.forEach((c) => {
+    if (!c.fx) return;
+    const k = base(c.n) + '|' + numKey(c.no), was = known[k];
+    known[k] = !was ? [c.fx, c.rg || ''] : was[0] === c.fx ? was : 'many';
+  }));
+  let borrowed = 0;
+  // (not Jumbo / oversize cards: they can't be played in a deck)
+  ours.forEach((s) => !/jumbo|oversize/i.test(s.name) && s.cards.forEach((c) => {
+    if (c.fx || c.sd || c.jb) return;
+    const hit = known[base(c.n) + '|' + numKey(c.no)];
+    if (!hit || hit === 'many') return;
+    c.fx = hit[0]; withFx++; borrowed++;
+    if (hit[1]) { c.rg = hit[1]; withRg++; }
+  }));
+  // Keep last night's answers for sets not read tonight (a source that was down)
+  Object.keys(prev.ptcg).forEach((id) => { if (!out.ptcg[id]) out.ptcg[id] = prev.ptcg[id]; });
+  console.log('  card text: ' + withFx + ' English Pokémon cards with fx, ' + withRg + ' with a regulation mark (' + borrowed + ' from a card with the same name and number)' +
+    (noPtcg.length ? '; not in pokemontcg.io yet: ' + noPtcg.map((s) => s.name).join(', ') : ''));
+  return out;
+}
+
+export function writeCardText(file, value) { fs.writeFileSync(file, JSON.stringify(value)); }

@@ -12,6 +12,9 @@
 //   artists.json           the illustrator of each card, kept so a night the card API is down keeps last night's
 //   types.json             each Pokémon card's energy type (the card API's), kept like artists.json
 //   pictures.json          pictures for cards TCGplayer has none for, and what outside sources answered (scripts/images.mjs)
+//   card-text.json         what pokemontcg.io / TCGdex answered for each English Pokémon card's fx (game text hash) and
+//                          rg (regulation mark), kept between nights (scripts/card-text.mjs)
+//   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
 //
 // Usage: node scripts/build-data.mjs [--card-api <folder or URL>] [--out out/data] [--previous <URL>] [--games a,b]
 //   --card-api defaults to Card.api on GitHub; a local folder (../Card.api) is faster for testing.
@@ -28,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { productCollector, addCardPictures, catalogPicture, writePictures } from './images.mjs';
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
+import { addCardText, writeCardText } from './card-text.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -868,6 +872,9 @@ async function main() {
   const prevPictures = await getText(PREVIOUS + '/data/pictures.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
   const pictures = await addCardPictures(all, ctx.pictures, prevPictures, gamesOut.map((g) => g.id));
   await hostPictures(all, path.dirname(OUT));   // small copies on the data site (scripts/hosted-pictures.mjs)
+  // English Pokémon cards' game-text hash and regulation mark (scripts/card-text.mjs; the app's decks: reprints, Standard)
+  const prevText = await getText(PREVIOUS + '/data/card-text.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+  const cardText = await addCardText(all, prevText);
 
   // Keys, totals, order
   const used = new Set();
@@ -907,6 +914,8 @@ async function main() {
   Object.keys(moved.sets).forEach((k) => { if (allKeys.has(k) || !allKeys.has(moved.sets[k])) delete moved.sets[k]; });
   writeJson(path.join(OUT, 'sets.json'), { builtAt, games: gamesOut, sets: list, moved });
   writePictures(path.join(OUT, 'pictures.json'), pictures);
+  writeCardText(path.join(OUT, 'card-text.json'), cardText);
+  fs.copyFileSync(path.join(ROOT, 'formats.json'), path.join(OUT, 'formats.json'));
 
   // One compact table per game: string lists, then one row per card
   const setIndex = {};
@@ -923,11 +932,11 @@ async function main() {
     for (const s of all) {
       if (s.game !== g.id) continue;
       s.cards.forEach((c) => {
-        rows.push([c.id, c.n, setIndex[s.key], c.no, c.t, ix('rarities', c.r), c.pr || '', c.m, c.p, ix('artists', c.a), ix('kinds', c.k), c.ln || '', c.sd ? 1 : 0, catalogPicture(c), c.ty ? ix('types', c.ty) : '']);
+        rows.push([c.id, c.n, setIndex[s.key], c.no, c.t, ix('rarities', c.r), c.pr || '', c.m, c.p, ix('artists', c.a), ix('kinds', c.k), c.ln || '', c.sd ? 1 : 0, catalogPicture(c), c.ty ? ix('types', c.ty) : '', c.fx || '', c.rg || '']);
       });
     }
     const body = {
-      builtAt, game: g.id, cols: ['id', 'name', 'set', 'number', 'total', 'rarity', 'product', 'market', 'price', 'artist', 'kind', 'localName', 'sealed', 'picture', 'type'],
+      builtAt, game: g.id, cols: ['id', 'name', 'set', 'number', 'total', 'rarity', 'product', 'market', 'price', 'artist', 'kind', 'localName', 'sealed', 'picture', 'type', 'fx', 'rg'],
       sets: list.map((s) => s.k), rarities: tables.rarities, artists: tables.artists, kinds: tables.kinds, types: tables.types, cards: rows
     };
     const size = writeJson(path.join(OUT, 'catalog-' + g.id + '.json'), body);

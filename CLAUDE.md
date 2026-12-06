@@ -70,6 +70,15 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   `web/js/pricing.js` `learnedRatio`, same groups: keep them the same) walks `lookup` from finest to coarsest.
   `check` = a 20% held-out test against the old flat percents (printed in the build log). The cards with `cm` are
   Card.api's JustTCG choice (shop stock and cards over $50), mostly Pokémon.
+- `scripts/card-text.mjs` (owner's plan for decks, Dec 4, 2026; kms-collection `docs/ideas/deck-upgrades.md` phase 2):
+  every English Pokémon card's `fx` (8-character hash of its game text: name, HP, types, abilities, attacks; a
+  Trainer's / Energy's own text without the play rules every card of its kind repeats, so reprints share it) and `rg`
+  (regulation mark), in set files and as the catalog's last two columns. From pokemontcg.io's data repo (the card API's
+  IDs are pokemontcg.io's, so a set's most common ID prefix finds its file; TCGplayer-numbered cards go by number),
+  else TCGdex card by card for English sets pokemontcg.io doesn't have yet (by name). Answers kept in the published
+  `card-text.json` and re-read for sets under 120 days old or answers over 30 days (TCGdex misses: weekly).
+  pokemontcg.io's `legalities` lag rotations, so Standard comes from **`formats.json` (repo root, kept by hand: the
+  Standard regulation marks; change it at each rotation)**, copied to the data site.
 - `.github/workflows/build-data.yml`: nightly at 10:45 UTC, deploys `out/` to the Pages project
   `kms-collection-data`. A failing source fails the run: the live data stays on the last good night.
 - Local test: `node scripts/build-data.mjs --card-api ../Card.api --games pokemon` (any subset of games).

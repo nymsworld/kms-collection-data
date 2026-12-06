@@ -1,0 +1,8 @@
+{
+  "about": "Kept by hand (owner): the regulation marks legal in Standard. Change it at each rotation; the app's decks read it (formats.json on the data site). Basic Energy has no mark and is always legal.",
+  "updated": "2026-12-04",
+  "standard": {
+    "marks": ["H", "I", "J"],
+    "nextRotation": null
+  }
+}
