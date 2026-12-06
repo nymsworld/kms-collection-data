@@ -214,6 +214,15 @@ export async function addCardText(sets, previous) {
     if (hit[1]) { c.rg = hit[1]; withRg++; }
     if (hit[2]) c.ro = hit[2];
   }));
+  // Trainers and Energy: one card per name (owner, Dec 5, 2026: "the old Boss's Orders is the same and legal"). Their
+  // wording changes between printings (Boss's Orders has three), which would split a card in the counts, the
+  // Standard check (a reprint makes the older printings legal) and the tournament numbers
+  let byName = 0;
+  ours.forEach((s) => s.cards.forEach((c) => {
+    const kind = c.fx && String(c.ro || '').split(',')[0];
+    if (!/^(item|supporter|tool|stadium|special-energy|basic-energy)$/.test(kind || '')) return;
+    c.fx = crypto.createHash('sha1').update('trainer|' + base(c.n)).digest('base64url').slice(0, 8); byName++;
+  }));
   // Keep last night's answers for sets not read tonight (a source that was down)
   Object.keys(prev.ptcg).forEach((id) => { if (!out.ptcg[id]) out.ptcg[id] = prev.ptcg[id]; });
   console.log('  card text: ' + withFx + ' English Pokémon cards with fx, ' + withRg + ' with a regulation mark (' + borrowed + ' from a card with the same name and number)' +

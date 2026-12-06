@@ -72,7 +72,9 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   Card.api's JustTCG choice (shop stock and cards over $50), mostly Pokémon.
 - `scripts/card-text.mjs` (owner's plan for decks, Dec 4, 2026; kms-collection `docs/ideas/deck-upgrades.md` phase 2):
   every English Pokémon card's `fx` (8-character hash of its game text: name, HP, types, abilities, attacks; a
-  Trainer's / Energy's own text without the play rules every card of its kind repeats, so reprints share it) and `rg`
+  Trainer's / Energy's fx is its name alone, without a character in brackets (owner, Dec 5, 2026: the old Boss's
+  Orders is the same card and legal; its wording changed between printings and pokemontcg.io names one "Boss's Orders
+  (Ghetsis)"), so reprints share it and a reprint in Standard makes older printings legal in the app) and `rg`
   (regulation mark), in set files and as the catalog's last two columns. From pokemontcg.io's data repo (the card API's
   IDs are pokemontcg.io's, so a set's most common ID prefix finds its file; TCGplayer-numbered cards go by number),
   else TCGdex card by card for English sets pokemontcg.io doesn't have yet (by name). Answers kept in the published
