@@ -1,4 +1,4 @@
-Last updated: 2026-12-04 - covers commits up to 1a3b337
+Last updated: 2026-12-07 - covers commits up to 8c64345
 
 # Recovery Handbook: kms-collection-data
 
@@ -16,6 +16,7 @@ This project builds the **card database** behind the free "Misplay Collecting" a
  api.tcgdex.net                --Pokemon artists, English dates/eras, energy types---------------->  (runs nightly on
  Scryfall, pokemontcg.io,      --pictures for cards TCGplayer has none for----------------------->   GitHub Actions)
  TCGdex, official Pokemon sites, YGOPRODeck, jsDelivr dataset                                            |
+ play.limitlesstcg.com (tournament deck lists), Scryfall bulk data (Commander colors/bans) ------------>  |
                                                                                                          v
                                                               out/ folder -> Cloudflare Pages project "kms-collection-data"
                                                                        https://kms-collection-data.pages.dev/data/
@@ -38,13 +39,17 @@ Sibling projects in `C:\Users\nmartin\Documents\GitHub`:
 - `scripts/official-pictures.mjs`: pictures from the official Pokemon card sites (Traditional Chinese, Japanese) and a Chinese dataset on jsDelivr. One request at a time.
 - `scripts/hosted-pictures.mjs`: makes small 250 px WebP copies of big pictures and hosts them on the data site. Needs the `sharp` image library.
 - `scripts/cond-ratios.mjs`: learns the typical "condition price / Near Mint price" ratios (for Lightly Played etc.) from cards that have real condition prices.
+- `scripts/card-text.mjs`: reads each English Pokemon card's game text (from pokemontcg.io's data, else TCGdex) and gives it a short "text fingerprint" (`fx`) so reprints count as the same card, plus its regulation mark (`rg`). Also works out what each Standard card needs and gives (for deck suggestions) into `works-pokemon.json`.
+- `scripts/meta.mjs`: reads recent online Standard Pokemon tournaments from Limitless TCG's free public API (no key) and writes `meta-pokemon.json`: what each deck type plays, with substitutes and card roles. Tournament lists are saved between nights in `.cache/meta` so only new tournaments are read.
+- `scripts/commander.mjs`: downloads Scryfall's free daily "Oracle Cards" file once a night and writes `magic-commander.json` (each Magic card's color identity and the official Commander banned list).
+- `formats.json` (repo root, **kept by hand**): the regulation marks allowed in Standard (now H, I, J). **Change it at each Standard rotation** (usually once a year); the app's deck check reads it.
 - `scripts/headers.mjs`: writes `out/_headers` (lets anyone read the files, 5 minute cache) and a tiny `out/index.html`.
 - `.github/workflows/build-data.yml`: the nightly job (section 8).
 - `pictures/ygo/`: first hand-downloaded Yu-Gi-Oh! pictures, used as a starting set.
 - `out/`: the build's output folder (not committed; regenerated). `.cache/`, `.wrangler/`, `.claude/`: local scratch/tool folders (not committed). `.gitignore` lists `out`, `node_modules`, `.wrangler`, `.cache`.
 - No `package.json` exists in this repo (the workflow installs `sharp` directly).
 
-Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.json`, `sets/<key>.json`, `catalog-<game>.json` (and `catalog.json` for old app versions), `pricing.json`, `artists.json`, `types.json`, `pictures.json`.
+Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.json`, `sets/<key>.json`, `catalog-<game>.json` (and `catalog.json` for old app versions), `pricing.json`, `artists.json`, `types.json`, `pictures.json`, and (since Dec 2026, for the app's deck tools) `card-text.json`, `formats.json`, `meta-pokemon.json`, `works-pokemon.json`, `magic-commander.json`.
 
 ## 4. Accounts and services
 
@@ -52,7 +57,7 @@ Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.j
 |---|---|---|---|
 | GitHub (account `nymsworld`) | Hosts this public repo and runs the nightly job | none in the repo | Account recovery via GitHub; the code can be re-pushed from your PC copy |
 | Cloudflare (Pages project `kms-collection-data`) | Hosts the published data files for free | Actions secrets `CLOUDFLARE_API_TOKEN` (a Pages-only token) and `CLOUDFLARE_ACCOUNT_ID` (stored in this repo's GitHub Settings > Secrets and variables > Actions) | Make a new API token in Cloudflare (permission: Cloudflare Pages: Edit), paste it into the GitHub secret of the same name. The account ID is shown in the Cloudflare dashboard |
-| Outside data sources (no accounts): Card.api, tcgcsv.com, Scryfall, pokemontcg.io, TCGdex, official Pokemon card sites, YGOPRODeck, jsDelivr | Card data and pictures | none | If one disappears, the build fails (by design) and the site keeps last night's data. A developer must replace that source in the scripts |
+| Outside data sources (no accounts): Card.api, tcgcsv.com, Limitless TCG (play.limitlesstcg.com API, max 50 calls in 5 minutes), Scryfall, pokemontcg.io, TCGdex, official Pokemon card sites, YGOPRODeck, jsDelivr | Card data and pictures | none | If one disappears, the build fails (by design) and the site keeps last night's data (Limitless and Scryfall's Commander file are softer: a night they don't answer just keeps the previous file). A developer must replace that source in the scripts |
 
 Never add a `pull_request` trigger to the workflow: forks' runs could then see the secrets.
 
@@ -105,12 +110,13 @@ There is no app to build in this repo.
 - **Fix two sets that should be one (or a wrongly split set):** see the set-merging tables in `build-data.mjs` (e.g. `EN_SAME_SET`) and the explanation in CLAUDE.md. Every dropped ID goes into `sets.json` `moved` so the app can remap people's saved cards. History shows most commits are of this kind.
 - **Fix a set's era:** `pokemonEra`, `API_SERIES`, `NAME_ERAS`, `ERA_STARTS` in `build-data.mjs`.
 - **Fix a missing or wrong picture:** `images.mjs` / `official-pictures.mjs`; add a new picture host also to the app's `privacy.html` (in kms-collection).
+- **Standard rotation happened** (new regulation mark legal, an old one dropped): edit `formats.json` in the repo root (the `marks` list and `updated` date), commit, push, and run the nightly job by hand.
 - **Check what the nightly build produced:** open `https://kms-collection-data.pages.dev/data/sets.json` in a browser.
 - After any change, test with the local command in section 6, then commit and push to `main`.
 
 ## 8. Automatic jobs
 
-One scheduled workflow: **Build Card Data** (`.github/workflows/build-data.yml`), every day at 10:45 UTC (also runnable by hand). Steps: check out code, install Node 22, install `sharp`, restore the saved picture-copy cache, run `build-data.mjs`, save the cache, write headers, deploy `out/` to Cloudflare Pages.
+One scheduled workflow: **Build Card Data** (`.github/workflows/build-data.yml`), every day at 10:45 UTC (also runnable by hand). Steps: check out code, install Node 22, install `sharp`, restore the saved picture-copy cache and the saved tournament lists (`.cache/meta`), run `build-data.mjs`, save the cache, write headers, deploy `out/` to Cloudflare Pages.
 
 Healthy check: GitHub > Actions > "Build Card Data" shows a green tick for the latest day; and `sets.json` on the data site has a recent build date (exact field name: not verified). If a source is down the run fails red and the live site stays on the last good night (not harmful). GitHub may pause scheduled jobs in repos with no activity for 60 days (general GitHub behavior; re-enable on the Actions page).
 
@@ -121,6 +127,7 @@ Healthy check: GitHub > Actions > "Build Card Data" shows a green tick for the l
 - **App shows old data:** data is cached 5 minutes and the app downloads once per nightly build; check the latest run succeeded.
 - **Sets duplicated or cards missing in the app:** see CLAUDE.md's set-fixing rules; fix the tables in `build-data.mjs`.
 - **Pictures missing:** the picture caches live in `.cache/pictures` (GitHub Actions cache); misses are re-asked weekly/monthly. Check `pictures.json`.
+- **Deck upgrade suggestions in the app look stale or empty:** check that `meta-pokemon.json` on the data site has a recent date; Limitless may have been down (the first night after the cache is lost re-reads about 15 minutes of tournaments).
 - **Merge conflict markers (`<<<<<<<`) in a script:** a past commit once shipped these by accident; search files for them if a run fails with a syntax error.
 
 ## 10. Rules and gotchas the owner set
@@ -152,6 +159,10 @@ Healthy check: GitHub > Actions > "Build Card Data" shows a green tick for the l
 - **sharp:** library that shrinks pictures. **WebP:** a small image format.
 - **Secret:** a stored key hidden from the public.
 - **Cron:** schedule syntax (`45 10 * * *` = 10:45 UTC daily).
+- **Regulation mark / Standard:** the letter printed on newer Pokemon cards; the Standard tournament format only allows certain letters.
+- **Meta / archetype:** what decks people play in tournaments now; an archetype is a common deck type.
+- **Hash (fx):** a short code computed from a card's text; same text gives the same code.
+- **Color identity / Commander:** a Magic deck format; each card's colors decide which decks it may go in.
 - **Commit / push:** save a change / send it to GitHub.
 
 ## 12. Getting help without an AI
@@ -160,6 +171,13 @@ Hire a freelance **JavaScript/Node.js developer** with GitHub Actions and Cloudf
 
 ## Change log (auto-updated daily)
 
+- 2026-12-07:
+  - Pokemon artists, energy types and set dates now come from **TCGdex** (api.tcgdex.net) instead of carddex.
+  - New **card text** step (`scripts/card-text.mjs`): each English Pokemon card gets a text fingerprint and regulation mark, so reprints (e.g. Boss's Orders) count as the same card; Trainers/Energy with the same name but a different effect (Base Set Potion, the old Energy Retrieval) stay separate, as the tournament handbook says.
+  - New hand-kept `formats.json` with the Standard regulation marks (H, I, J): update it at each rotation.
+  - New **tournament meta** file (`meta-pokemon.json`, from Limitless TCG) for the app's deck upgrade suggestions; the nightly job now saves tournament lists between nights.
+  - New `works-pokemon.json` (what each Standard card needs and gives) and `magic-commander.json` (Magic color identity and Commander bans, from Scryfall's daily bulk file).
+
 - 2026-12-04: Initial handbook written.
 
-Last commit covered: 1a3b337
+Last commit covered: 8c64345
