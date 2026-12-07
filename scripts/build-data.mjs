@@ -27,7 +27,7 @@
 //   --games: only these games (e.g. --games pokemon for a quick test).
 //
 // Sources (all public, allowed): Card.api (Pokémon prices, set names, pictures, condition prices, KMS price rules,
-// the Magic cards and sealed KMS lists), the card API Card.api uses (api.carddex.dev: Pokémon artists, English
+// the Magic cards and sealed KMS lists), TCGdex (api.tcgdex.net: Pokémon artists, energy types, English
 // release dates and eras), tcgcsv.com (TCGplayer's sets, products and market prices for the other games, and set
 // release dates; its own rule: a User-Agent and no hammering, so a few requests at a time).
 import fs from 'node:fs';
@@ -48,7 +48,7 @@ const CARD_API = opt('--card-api', 'https://raw.githubusercontent.com/nymsworld/
 const OUT = path.resolve(ROOT, opt('--out', 'out/data'));
 const PREVIOUS = opt('--previous', 'https://kms-collection-data.pages.dev');
 const ONLY = opt('--games', null) ? opt('--games').split(',') : null;
-const CARDDEX = 'https://api.carddex.dev/compat/pokemontcg/v2';
+const TCGDEX_GRAPHQL = 'https://api.tcgdex.net/v2/graphql';
 const TCGCSV = 'https://tcgcsv.com/tcgplayer';
 const UA = { 'User-Agent': 'kms-collection-data-build' };
 
@@ -157,43 +157,80 @@ async function tcgcsvGroups(category) {
   catch (e) { console.warn('  tcgcsv groups ' + category + ': ' + e.message); return []; }
 }
 
-// Every English Pokémon card's artist from the card API (~20,000 cards, 250 a page, slowly: its rate limit)
-async function carddexArtists() {
-  const out = { byId: {}, bySetNumber: {}, sets: {}, types: {}, typesBySetNumber: {} };
-  try {
-    const sets = JSON.parse(await getText(CARDDEX + '/sets?pageSize=250', 60000)).data || [];
-    sets.forEach((s) => { out.sets[norm(s.name)] = { date: (s.releaseDate || '').replace(/\//g, '-'), series: s.series || null }; });
-    for (let page = 1; page < 400; page++) {
-      // Its rate limit answers 429 now and then: wait longer and ask again; if it never answers, the pages already
-      // read are kept (the previous build fills in the rest)
-      let data = null;
-      for (let tries = 0; !data; tries++) {
-        try { data = JSON.parse(await getText(CARDDEX + '/cards?page=' + page + '&pageSize=250&select=id,number,artist,set,types', 60000)); }
-        catch (e) {
-          if (tries >= 5) { console.warn('  card API: stopped at page ' + page + ': ' + e.message); break; }
-          await new Promise((r) => setTimeout(r, 15000 * (tries + 1)));
-        }
-      }
-      if (!data) break;
-      const cards = data.data || [];
-      cards.forEach((c) => {
-        // A Pokémon's energy type (its first: the folder "Energy type" sort, owner's request Nov 30, 2026)
-        if (c.types && c.types[0]) { out.types[c.id] = c.types[0]; out.typesBySetNumber[norm(c.set && c.set.name) + '|' + numKey(c.number)] = c.types[0]; }
-        if (!c.artist) return;
-        out.byId[c.id] = c.artist;
-        out.bySetNumber[norm(c.set && c.set.name) + '|' + numKey(c.number)] = c.artist;
-      });
-      if (!cards.length || page * 250 >= (data.totalCount || 0)) break;
-      await new Promise((r) => setTimeout(r, 1500));   // = REQUEST_DELAY in Card.api's update_prices.py
+// Every English Pokémon card's artist and energy type, and each English set's date and series, from TCGdex
+// (api.tcgdex.net, MIT-licensed card data; the owner switched to it from carddex, Dec 2026: carddex has no published
+// terms for paid apps). Two GraphQL requests' worth of pages answer for every card (~24,000, a few seconds), so there
+// is no rate limit to wait out. A set's own `cards` list holds only names and numbers, so the cards come from the
+// top-level `cards` query, 1,000 a page, one category at a time. Cards and sets are matched by set name + number, as
+// the other sources are: TCGdex's own IDs ("sv03.5-199") differ from Card.api's ("sv3pt5-199"), so `byId` and `types`
+// stay empty. Its TCG Pocket sets (a phone game, not cards) are left out.
+// Our set names (TCGplayer's / Card.api's) that TCGdex names differently, by TCGdex set ID; the EX-era sets
+// ("EX Sandstorm" for "Sandstorm") and McDonald's years ("McDonald's Promos 2011" for "McDonald's Collection 2011")
+// follow a pattern
+const TCGDEX_ALIASES = { 'sv03.5': ['Scarlet & Violet 151'], sv01: ['Scarlet & Violet Base Set'], swsh1: ['Sword & Shield Base Set'],
+  sm1: ['SM Base Set'], svp: ['SV Black Star Promos'], mep: ['ME Black Star Promos'], cel25cc: ['Celebrations: Classic Collection'],
+  base1: ['Base Set (Shadowless)'] };
+function tcgdexNames(id, name) {
+  const names = [name].concat(TCGDEX_ALIASES[id] || []);
+  if (/^ex\d+$/.test(id)) names.push('EX ' + name);
+  const mcd = /^(\d{4})\w+$/.exec(id);
+  if (mcd && /^McDonald's Collection/.test(name)) names.push("McDonald's Promos " + mcd[1]);
+  return names.map(norm);
+}
+async function tcgdexGraphql(query) {
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await fetch(TCGDEX_GRAPHQL, { method: 'POST', headers: { ...UA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }), signal: AbortSignal.timeout(120000) });
+      if (!res.ok) throw new Error('TCGdex answered ' + res.status);
+      const body = await res.json();
+      if (!body.data || body.errors) throw new Error('TCGdex: ' + ((body.errors && body.errors[0] && body.errors[0].message) || 'no data'));
+      return body.data;
+    } catch (e) {
+      if (tries >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 10000 * (tries + 1)));
     }
-    console.log('  card API: ' + Object.keys(out.byId).length + ' artists, ' + Object.keys(out.sets).length + ' sets');
-    return out;
-  } catch (e) {
-    console.warn('  card API: ' + e.message + ' (artists from the previous build)');
-    return Object.keys(out.sets).length || Object.keys(out.byId).length ? out : null;
   }
 }
-async function previousArtists() {
+async function tcgdexArtists() {
+  const out = { byId: {}, bySetNumber: {}, sets: {}, types: {}, typesBySetNumber: {} };
+  try {
+    const pocket = new Set();
+    const sets = (await tcgdexGraphql('{ sets { id name releaseDate serie { name } } }')).sets || [];
+    for (const s of sets) {
+      const series = s.serie && s.serie.name;
+      if (series === 'Pokémon TCG Pocket') { pocket.add(s.id); continue; }
+      for (const n of tcgdexNames(s.id, s.name)) out.sets[n] = { date: (s.releaseDate || '').replace(/\//g, '-'), series: series || null };
+    }
+    if (!Object.keys(out.sets).length) throw new Error('TCGdex sent no sets');
+    let cardCount = 0;
+    for (const category of ['Pokemon', 'Trainer', 'Energy']) {
+      for (let page = 1; page < 100; page++) {
+        const list = (await tcgdexGraphql('{ cards(filters: { category: "' + category + '" }, pagination: { page: ' + page +
+          ', itemsPerPage: 1000 }) { localId illustrator types set { id name } } }')).cards || [];
+        for (const c of list) {
+          if (!c.set || pocket.has(c.set.id)) continue;
+          cardCount++;
+          for (const n of tcgdexNames(c.set.id, c.set.name)) {
+            const key = n + '|' + numKey(c.localId);
+            // A Pokémon's energy type (its first: the folder "Energy type" sort, owner's request Nov 30, 2026)
+            if (c.types && c.types[0]) out.typesBySetNumber[key] = c.types[0];
+            if (c.illustrator) out.bySetNumber[key] = c.illustrator;
+          }
+        }
+        if (list.length < 1000) break;
+      }
+    }
+    // A broken answer (cards with no illustrators at all) is not trusted: last night's artists stay
+    if (cardCount < 10000 || Object.keys(out.bySetNumber).length < cardCount / 2) throw new Error('TCGdex sent only ' + cardCount + ' cards');
+    console.log('  TCGdex: ' + Object.keys(out.bySetNumber).length + ' artists, ' + Object.keys(out.typesBySetNumber).length +
+      ' types, ' + Object.keys(out.sets).length + ' sets');
+    return out;
+  } catch (e) {
+    console.warn('  TCGdex: ' + e.message + ' (artists from the previous build)');
+    return null;
+  }
+}async function previousArtists() {
   try { return JSON.parse(await getText(PREVIOUS + '/data/artists.json', 60000)); } catch (e) { return {}; }
 }
 async function previousTypes() {
@@ -366,7 +403,7 @@ function fromCardApi(id, c, staff, condMarket) {
 
 async function pokemon(ctx) {
   const prices = await cardApiFile('prices.json');
-  const [groupsEn, groupsJa, api, prev, prevTypes] = await Promise.all([tcgcsvGroups(3), tcgcsvGroups(85), carddexArtists(), previousArtists(), previousTypes()]);
+  const [groupsEn, groupsJa, api, prev, prevTypes] = await Promise.all([tcgcsvGroups(3), tcgcsvGroups(85), tcgdexArtists(), previousArtists(), previousTypes()]);
   const groupInfo = { en: {}, ja: {} };
   const relisted = new Date(Date.now() - 180 * 864e5).toISOString().slice(0, 10);
   [[groupsEn, 'en'], [groupsJa, 'ja']].forEach(([groups, lang]) => groups.forEach((g) => {
@@ -492,7 +529,7 @@ function splitDeckExclusives(list) {
 // A set's era: English sets the card API's series (its few odd ones mapped to the eras), McDonald's promos their
 // year's, else the era its name or code says, else its date's; other languages the era of their name, code or date.
 const API_SERIES = { 'Call of Legends': 'HeartGold & SoulSilver', 'HGSS': 'HeartGold & SoulSilver', 'NP': 'POP',
-  'Trainer kits': null, "McDonald's Collection": null, 'Other': null };
+  'Trainer kits': null, "McDonald's Collection": null, 'Other': null, 'Miscellaneous': null };
 const NAME_ERAS = [
   [/^(ME|MEP|Mega Evolution)\b/, 'Mega Evolution'], [/^(SV|SVP|SV-P|Scarlet & Violet)\b/, 'Scarlet & Violet'],
   [/^(SWSH|S-P|Sword & Shield)\b/, 'Sword & Shield'], [/^(SM|SM-P|Sun & Moon)\b/, 'Sun & Moon'], [/^(XY|XY-P)\b/, 'XY'],

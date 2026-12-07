@@ -13,7 +13,7 @@ This project builds the **card database** behind the free "Misplay Collecting" a
 ```
  Card.api (GitHub, your repo)  --Pokemon prices, set names, KMS price rules, condition prices-->
  tcgcsv.com                    --TCGplayer sets/products/prices for Magic, Yu-Gi-Oh!-------------->  build-data.mjs
- api.carddex.dev               --Pokemon artists, English dates/eras, energy types---------------->  (runs nightly on
+ api.tcgdex.net                --Pokemon artists, English dates/eras, energy types---------------->  (runs nightly on
  Scryfall, pokemontcg.io,      --pictures for cards TCGplayer has none for----------------------->   GitHub Actions)
  TCGdex, official Pokemon sites, YGOPRODeck, jsDelivr dataset                                            |
                                                                                                          v
@@ -52,7 +52,7 @@ Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.j
 |---|---|---|---|
 | GitHub (account `nymsworld`) | Hosts this public repo and runs the nightly job | none in the repo | Account recovery via GitHub; the code can be re-pushed from your PC copy |
 | Cloudflare (Pages project `kms-collection-data`) | Hosts the published data files for free | Actions secrets `CLOUDFLARE_API_TOKEN` (a Pages-only token) and `CLOUDFLARE_ACCOUNT_ID` (stored in this repo's GitHub Settings > Secrets and variables > Actions) | Make a new API token in Cloudflare (permission: Cloudflare Pages: Edit), paste it into the GitHub secret of the same name. The account ID is shown in the Cloudflare dashboard |
-| Outside data sources (no accounts): Card.api, tcgcsv.com, api.carddex.dev, Scryfall, pokemontcg.io, TCGdex, official Pokemon card sites, YGOPRODeck, jsDelivr | Card data and pictures | none | If one disappears, the build fails (by design) and the site keeps last night's data. A developer must replace that source in the scripts |
+| Outside data sources (no accounts): Card.api, tcgcsv.com, Scryfall, pokemontcg.io, TCGdex, official Pokemon card sites, YGOPRODeck, jsDelivr | Card data and pictures | none | If one disappears, the build fails (by design) and the site keeps last night's data. A developer must replace that source in the scripts |
 
 Never add a `pull_request` trigger to the workflow: forks' runs could then see the secrets.
 
