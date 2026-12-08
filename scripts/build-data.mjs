@@ -16,6 +16,8 @@
 //                          rg (regulation mark), kept between nights (scripts/card-text.mjs)
 //   magic-commander.json   each Magic card name's color identity and the Commander banned list, from Scryfall's bulk
 //                          data (scripts/commander.mjs), for the app's Commander deck check
+//   magic-printings.json   Scryfall's set code and number for Magic printings whose TCGplayer code / number differ
+//                          (scripts/magic-printings.mjs), for Moxfield / Arena deck lists in the app
 //   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
 //   meta-pokemon.json      what Standard decks play in online tournaments (Limitless TCG), by archetype, with
 //                          substitutes and card roles (scripts/meta.mjs; raw lists kept in .cache/meta, not published)
@@ -35,6 +37,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildCommander } from './commander.mjs';
+import { buildMagicPrintings } from './magic-printings.mjs';
 import { productCollector, addCardPictures, catalogPicture, writePictures } from './images.mjs';
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
@@ -978,6 +981,10 @@ async function main() {
     let cmd = await buildCommander().catch((e) => { console.warn('  commander: ' + e.message); return null; });
     if (!cmd) cmd = await getText(PREVIOUS + '/data/magic-commander.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
     if (cmd) writeJson(path.join(OUT, 'magic-commander.json'), cmd);
+    // Scryfall's set code and number where TCGplayer's differ, for Moxfield / Arena lists (scripts/magic-printings.mjs)
+    let mp = await buildMagicPrintings(all).catch((e) => { console.warn('  magic printings: ' + e.message); return null; });
+    if (!mp) mp = await getText(PREVIOUS + '/data/magic-printings.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    if (mp) writeJson(path.join(OUT, 'magic-printings.json'), mp);
   }
 
   // One compact table per game: string lists, then one row per card

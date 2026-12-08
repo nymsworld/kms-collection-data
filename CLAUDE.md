@@ -111,6 +111,11 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   (`legalities.commander`), so the ban list follows the official one with no hand-kept list. Only cards legal or banned
   in Commander. Names use the app's `magicName()` (decks.js; keep the two the same). ~630 KB (~230 KB gzipped); a night
   Scryfall doesn't answer keeps last night's file. Scryfall has no "banned as commander" field (none on the list now).
+- `scripts/magic-printings.mjs` (owner's request, Dec 8 2026: a deck copied into Moxfield left cards out): `magic-printings.json`,
+  Scryfall's set code and number for each Magic printing whose TCGplayer code / number differ (~31,000 of 168,000; ~14,000
+  more Scryfall doesn't have at all, written as "" = copy by name only), matched by TCGplayer product ID, else the same name
+  in the same set. From Scryfall's "Default Cards" bulk file (~80 MB gzipped, read as a stream); a night it fails keeps
+  last night's. The app's Magic decks copy with Scryfall's codes and accept both when a list is pasted.
 - `.github/workflows/build-data.yml`: nightly at 10:45 UTC, deploys `out/` to the Pages project
   `kms-collection-data`. A failing source fails the run: the live data stays on the last good night.
 - Local test: `node scripts/build-data.mjs --card-api ../Card.api --games pokemon` (any subset of games).
