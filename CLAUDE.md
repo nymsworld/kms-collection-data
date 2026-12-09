@@ -93,7 +93,20 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   matches them: keep both the same). `buildWorks` publishes **`works-pokemon.json`** (~200 KB, every Standard card
   by fx and basic Energy as `energy:<type>`: name, kind, type, needs, hard, gives, evolvesFrom, first release date)
   every night, with or without Limitless; the app downloads it only with "Suggest upgrades" on. The set files don't
-  carry it (`wk` is deleted like `ro`).
+  carry it (`wk` is deleted like `ro`). Since Dec 8 2026 (cache v6) `worksOf` also gives `ae` (Energy types an Ability
+  asks for: "if this Pokémon has any {D} Energy attached") and `f` (a Pokémon's text as numbers, `FEATURES`), and works
+  rows have three more columns: role, roleFrom, ability (filled by `ai-games.mjs` `addRoles`).
+- `scripts/ai-games.mjs` (owner's request, Dec 8 2026: deck suggestions treated support Pokémon as attackers):
+  **`ai-games-pokemon.json`** from Kaggle's PTCG AI Battle Challenge daily episode datasets (public, CC0, no account;
+  `.../datasets/download/kaggle/the-pokemon-company-ptcg-ai-battle-challenge-playground-episodes-<date>/<file>`). Each
+  night: up to 3 new days of the last 21 (some days have no dataset), the top 100 games of each by rating (~11 MB a
+  game, ~2.5 minutes), read from step 0's `visualize` frames (the per-player logs double-count): per Pokémon by name
+  and printed HP, matches in play / attacks / Energy attached; per Trainer, plays and what left the deck right after.
+  The file is also the next night's starting point (no actions/cache); a night Kaggle fails keeps last night's.
+  `addRoles` (called by `buildWorks`): attacker at 0.75+ attacks per match in play, else support (support drops its
+  attack costs from needs, keeps its Ability's Energy); pre-evolutions nobody played follow their evolutions; a small
+  logistic regression on `f` guesses the rest but is used only once it's 80%+ right on 20+ held-out cards (Dec 8
+  2026: 16 cards, 63%, off). The build log names Trainers seen fetching that the text rules don't read as a search.
 - `scripts/meta.mjs` (same plan, phase 3): `meta-pokemon.json` from Limitless's open API (play.limitlesstcg.com/api,
   no key: owner's choice; it allows 50 calls in 5 minutes and says so in a `RateLimit` header, which `api()` follows).
   Finished online Standard tournaments of 32+ players (not BANLIST / GLC events) in the window: the last 4 weeks, or

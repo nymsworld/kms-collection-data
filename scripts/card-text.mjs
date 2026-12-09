@@ -13,11 +13,14 @@
 // pokemontcg.io's own `legalities` aren't used: they lag the rotations (G cards still say Standard after April 2026).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { addRoles } from './ai-games.mjs';
 
 const RAW = 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/';
 const DEX = 'https://api.tcgdex.net/v2/en/';
 const UA = { 'User-Agent': 'kms-collection-data-build' };
-const CACHE_VERSION = 5;   // 2: each answer is [fx, rg, roles]; 3: role rules changed; 4: + effect (effectOf); 5: + works (worksOf)
+const CACHE_VERSION = 6;   // 2: each answer is [fx, rg, roles]; 3: role rules changed; 4: + effect (effectOf); 5: + works (worksOf);
+                           // 6: "search their deck" (Spikemuth Gym), "look at the top 7 … Pokémon" (Bug Catching Set), works' ae
+                           // (ability Energy) and f (features)
 const DAY = 86400000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,12 +56,12 @@ const ROLE_RULES = [
   ['draw', /\bdraw (\d+|a|an|cards?|until|that many|up to)\b/],
   ['hand-reset', /\b(each player|your opponent) shuffles (their|his or her) hand|shuffle your hand into your deck/],
   ['hand-disrupt', /your opponent (reveals their hand|shuffles their hand|discards? .* from their hand)|choose .* cards? from your opponent s hand/],
-  ['search-pokemon', /search your deck for .*pokemon(?! tool)/],
-  ['search-basic', /search your deck for .*basic pokemon/],
-  ['search-evolution', /search your deck for .*(evolution|stage 1|stage 2) pokemon|evolves from/],
-  ['search-trainer', /search your deck for .*(item|supporter|trainer|tool|stadium) cards?/],
-  ['search-energy', /search your deck for .*energy/],
-  ['search-any', /search your deck for (a|up to \d+) cards?\b/],
+  ['search-pokemon', /search (your|their) deck for .*pokemon(?! tool)|look at the top \d+ cards of your deck .*\bpokemon(?! tool)/],
+  ['search-basic', /search (your|their) deck for .*basic pokemon/],
+  ['search-evolution', /search (your|their) deck for .*(evolution|stage 1|stage 2) pokemon|evolves from/],
+  ['search-trainer', /search (your|their) deck for .*(item|supporter|trainer|tool|stadium) cards?/],
+  ['search-energy', /search (your|their) deck for .*energy|look at the top \d+ cards of your deck .*\benergy/],
+  ['search-any', /search (your|their) deck for (a|up to \d+) cards?\b/],
   ['look-top', /look at the top \d+ cards of your deck/],
   ['energy-accel', /attach .*energy.* (from your (deck|discard pile|hand))|attach .*energy cards? from your (deck|discard)/],
   ['energy-recover', /(put|return) .*energy.* from your discard pile into your hand/],
@@ -127,7 +130,7 @@ const sentences = (s) => String(s == null ? '' : s).split(/(?<=[.!?])\s+|\n+/).m
 const DISCARD_E = new RegExp('\\bdiscard (an?|\\d+|up to \\d+|all|any amount of|1 or more|that many)? ?(basic )?((' + ETYPES + ') )?energy( cards?)? (from (your hand|this pokemon|1 of your pokemon|your pokemon|each of your)|attached to (this|your|1 of your))');
 const DISCARD_ANY = /\bdiscard (\d+|up to \d+|a|an|any number of|any amount of)? ?(other )?cards? from your hand|discard the top \d+ cards? of your deck|discard your hand/;
 function worksOf(x, roles) {
-  const needs = new Set(), hard = new Set(), gives = new Set();
+  const needs = new Set(), hard = new Set(), gives = new Set(), abilityEnergy = new Set();
   const sub = (x.subtypes || []).map((s) => canon(s).replace(/\s+/g, ''));
   const own = x.kind === 'pokemon' ? [] : (x.text || []).flatMap(sentences).filter((t) => !BOILERPLATE.test(t));
   const ability = (x.abilities || []).flatMap((a) => sentences(a.text));
@@ -177,17 +180,58 @@ function worksOf(x, roles) {
     if (sub.includes('stage2')) { needs.add('evolve-skip'); needs.add('search-evolution'); }
     else if (sub.includes('stage1')) needs.add('search-evolution');
     ['ancient', 'future', 'tera'].forEach((k) => { if (sub.includes(k)) gives.add(k); });
+    // Energy an Ability asks for ("if this Pokémon has any {D} Energy attached", Munkidori): needed even when the
+    // Pokémon never attacks (scripts/ai-games.mjs addRoles drops a support Pokémon's attack costs, not these)
+    ability.forEach((t) => {
+      const m = /\b(has|have) (any |at least \d+ |\d+ or more )?(\w+) energy attached/.exec(t);
+      const ty = m && (ELETTER[m[3]] || (new RegExp('^(' + ETYPES + ')$').test(m[3]) ? m[3] : ''));
+      if (ty) abilityEnergy.add(ty);
+    });
   } else {
     if (kind === 'tool' || kind === 'stadium') gives.add(kind);
     // Rare Candy: "…a Stage 2 card that evolves from it" isn't a search
     if (gives.has('evolve-skip')) { hard.add('stage-2'); gives.delete('search-evolution'); }
     if (kind === 'basic-energy') { const ty = typeIn(canon(x.name)); if (ty) { type = ty; gives.add('energy:' + ty); } }
   }
-  const w = { n: [...needs].join(','), h: [...hard].join(','), g: [...gives].join(','), e: x.evolvesFrom || '', t: type, k: kind };
+  const w = { n: [...needs].join(','), h: [...hard].join(','), g: [...gives].join(','), e: x.evolvesFrom || '', t: type, k: kind,
+    ae: [...abilityEnergy].join(','), f: x.kind === 'pokemon' ? featOf(x, sub, ability, abilityEnergy).join(',') : '' };
   Object.keys(w).forEach((k) => { if (!w[k]) delete w[k]; });
   return Object.keys(w).length ? w : null;
 }
-function fromPtcg(c) {
+// Energy symbols as canon() leaves them ("{D}" → "d")
+const ELETTER = { g: 'grass', r: 'fire', w: 'water', l: 'lightning', p: 'psychic', f: 'fighting', d: 'darkness', m: 'metal', y: 'fairy' };
+// What a Pokémon's text says it does, as numbers (scripts/ai-games.mjs: the role model learns from the cards the AI
+// games play and guesses the rest; the same numbers can later say which decks a new card fits). Order = FEATURES.
+export const FEATURES = ['hp', 'stage', 'multiPrize', 'retreat', 'abilities', 'abSearch', 'abDraw', 'abAccel', 'abDamage', 'abLock',
+  'abProtect', 'abEnergy', 'attacks', 'maxDamage', 'bestPerEnergy', 'cheapestHit', 'effectOnly'];
+function featOf(x, sub, ability, abilityEnergy) {
+  const ab = ability.join(' | ');
+  const hits = (x.attacks || []).map((a) => {
+    const cost = (a.cost || []).map(canon).filter((c) => c && c !== 'free').length;
+    return { cost, dmg: parseInt(String(a.damage || '').replace(/[^0-9]/g, ''), 10) || 0 };
+  });
+  const dmg = hits.filter((h) => h.dmg > 0);
+  return [
+    parseInt(x.hp, 10) || 0,
+    sub.includes('stage2') ? 2 : sub.includes('stage1') ? 1 : 0,
+    sub.some((t) => /^(ex|v|vmax|vstar|gx|mega)$/.test(t)) ? 1 : 0,
+    x.retreat || 0,
+    (x.abilities || []).length,
+    /search (your|their) deck/.test(ab) ? 1 : 0,
+    /\bdraw\b/.test(ab) ? 1 : 0,
+    /\battach\b.*\benergy\b/.test(ab) ? 1 : 0,
+    /damage counters?|\bdamage to\b|\bmore damage\b/.test(ab) ? 1 : 0,
+    /can t (play|use|attach|retreat)|have no abilities|abilities .* no effect/.test(ab) ? 1 : 0,
+    /\bheal\b|prevent all|takes? \d+ less damage/.test(ab) ? 1 : 0,
+    abilityEnergy.size ? 1 : 0,
+    hits.length,
+    dmg.length ? Math.max(...dmg.map((h) => h.dmg)) : 0,
+    dmg.length ? Math.max(...dmg.map((h) => h.dmg / Math.max(1, h.cost))) : 0,
+    dmg.length ? Math.min(...dmg.map((h) => h.cost)) : 9,
+    hits.filter((h) => !h.dmg).length
+  ].map((v) => Math.round(v * 10) / 10);
+}
+export function fromPtcg(c) {
   const kind = c.supertype === 'Pokémon' ? 'pokemon' : c.supertype === 'Energy' ? 'energy' : 'trainer';
   const x = { kind, name: c.name, hp: c.hp, types: c.types, subtypes: c.subtypes, abilities: c.abilities, attacks: c.attacks, text: kind === 'pokemon' ? [] : c.rules,
     retreat: c.convertedRetreatCost || (c.retreatCost || []).length, evolvesFrom: c.evolvesFrom };
@@ -341,10 +385,12 @@ export function writeCardText(file, value) { fs.writeFileSync(file, JSON.stringi
 // app's decks can suggest cards that work together before any tournament list plays them. Independent of Limitless:
 // built every night from the cards' text. Keys as in meta-pokemon.json: the card's fx, 'energy:<type>' for basic
 // Energy. sets: the build's sets after addCardText (fx / rg / ro / wk on the cards); formats: the repo's formats.json.
-export function buildWorks(sets, formats) {
+// ai: tonight's ai-games-pokemon.json (scripts/ai-games.mjs) or null: adds each Pokémon's role (attacker / support),
+// from the AI games or guessed from its text, and drops a support Pokémon's attack costs from its needs.
+export function buildWorks(sets, formats, ai) {
   const marks = (formats && formats.standard && formats.standard.marks) || [];
   const base = (n) => String(n || '').replace(/\s*[\[(].*$/, '').replace(/\s+-\s+.*$/, '').trim();
-  const cards = {}, legal = new Set();
+  const cards = {}, legal = new Set(), extra = {};
   let pokemon = 0;
   const english = sets.filter((s) => s.game === 'pokemon' && s.lang === 'en' && !/jumbo|oversize/i.test(s.name));
   // A card is legal when any printing has a Standard mark (an older printing of a reprint counts as the same card)
@@ -358,11 +404,14 @@ export function buildWorks(sets, formats) {
       if (!key) continue;
       const w = c.wk, was = cards[key];
       if (was) { if (s.date && (!was[7] || s.date < was[7])) was[7] = s.date; continue; }
-      cards[key] = [energy ? 'Basic ' + w.t[0].toUpperCase() + w.t.slice(1) + ' Energy' : base(c.n), w.k || '', w.t || '', w.n || '', w.h || '', w.g || '', w.e || '', s.date || ''];
+      cards[key] = [energy ? 'Basic ' + w.t[0].toUpperCase() + w.t.slice(1) + ' Energy' : base(c.n), w.k || '', w.t || '', w.n || '', w.h || '', w.g || '', w.e || '', s.date || '', '', '', ''];
+      if (w.f) extra[key] = { f: w.f.split(',').map(Number), ae: w.ae ? w.ae.split(',') : [] };
       if (w.k && /^(basic|stage-[12]|pokemon)$/.test(w.k)) pokemon++;
     }
   }
-  console.log('  works: ' + Object.keys(cards).length + ' Standard cards (' + pokemon + ' Pokémon) with needs / gives from their text');
-  return { builtAt: new Date().toISOString(), marks, source: 'card text (pokemontcg.io, TCGdex), read by rules: not tournament results',
-    cols: ['name', 'kind', 'type', 'needs', 'hard', 'gives', 'evolvesFrom', 'firstDate'], cards };
+  const roles = addRoles(cards, extra, ai);
+  console.log('  works: ' + Object.keys(cards).length + ' Standard cards (' + pokemon + ' Pokémon) with needs / gives from their text; roles: ' + roles);
+  return { builtAt: new Date().toISOString(), marks, source: 'card text (pokemontcg.io, TCGdex), read by rules: not tournament results' +
+    (ai ? '; roles from ' + ai.source : ''),
+    cols: ['name', 'kind', 'type', 'needs', 'hard', 'gives', 'evolvesFrom', 'firstDate', 'role', 'roleFrom', 'ability'], cards };
 }

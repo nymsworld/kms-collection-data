@@ -24,7 +24,10 @@
 //   meta-pokemon.json      what Standard decks play in online tournaments (Limitless TCG), by archetype, with
 //                          substitutes and card roles (scripts/meta.mjs; raw lists kept in .cache/meta, not published)
 //   works-pokemon.json     what every Standard card needs and gives, read from its text alone (scripts/card-text.mjs
-//                          buildWorks): the decks' "works with" suggestions for cards no tournament list plays yet
+//                          buildWorks): the decks' "works with" suggestions for cards no tournament list plays yet;
+//                          each Pokémon's role (attacker / support) from the AI games, else guessed from its text
+//   ai-games-pokemon.json  per day, what Kaggle's top AI battle games show each card doing (scripts/ai-games.mjs):
+//                          attacks and Energy per Pokémon, what Trainers fetch; also the next night's starting point
 //
 // Usage: node scripts/build-data.mjs [--card-api <folder or URL>] [--out out/data] [--previous <URL>] [--games a,b]
 //   --card-api defaults to Card.api on GitHub; a local folder (../Card.api) is faster for testing.
@@ -44,6 +47,7 @@ import { productCollector, addCardPictures, catalogPicture, writePictures } from
 import { hostPictures } from './hosted-pictures.mjs';
 import { conditionRatios } from './cond-ratios.mjs';
 import { addCardText, writeCardText, buildWorks } from './card-text.mjs';
+import { gatherAiGames } from './ai-games.mjs';
 import { buildMeta } from './meta.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -968,7 +972,12 @@ async function main() {
   fs.copyFileSync(path.join(ROOT, 'formats.json'), path.join(OUT, 'formats.json'));
   // What Standard cards need and give, from their text (phase 6): built every night, with or without Limitless
   if (gamesOut.some((g) => g.id === 'pokemon')) {
-    writeJson(path.join(OUT, 'works-pokemon.json'), buildWorks(all, JSON.parse(fs.readFileSync(path.join(ROOT, 'formats.json'), 'utf8'))));
+    // Roles learned from Kaggle's AI battle games (scripts/ai-games.mjs): last night's days + the new ones
+    const prevAi = await getText(PREVIOUS + '/data/ai-games-pokemon.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    let ai = await gatherAiGames(prevAi && prevAi.days ? prevAi : null).catch((e) => { console.warn('  ai games: ' + e.message); return null; });
+    if (!ai && prevAi && prevAi.days) ai = prevAi;
+    if (ai) writeJson(path.join(OUT, 'ai-games-pokemon.json'), ai);
+    writeJson(path.join(OUT, 'works-pokemon.json'), buildWorks(all, JSON.parse(fs.readFileSync(path.join(ROOT, 'formats.json'), 'utf8')), ai));
   }
   // Tournament numbers for the decks' upgrade suggestions (Pokémon, Standard): a night Limitless doesn't answer keeps
   // last night's file
