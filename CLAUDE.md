@@ -111,6 +111,13 @@ workflow's Cloudflare token comes from the repo's Actions secrets (`CLOUDFLARE_A
   (`legalities.commander`), so the ban list follows the official one with no hand-kept list. Only cards legal or banned
   in Commander. Names use the app's `magicName()` (decks.js; keep the two the same). ~630 KB (~230 KB gzipped); a night
   Scryfall doesn't answer keeps last night's file. Scryfall has no "banned as commander" field (none on the list now).
+  **Power bracket** (owner's request, Dec 8 2026): the same file has `gameChangers` (Scryfall's `game_changer`, the
+  official list), `massLandDenial` and `extraTurns` (Commander Spellbook's marks, read with a few calls to its
+  `/estimate-bracket` for the ~1,350 cards whose text could be one: `MAYBE`; a night it fails keeps last night's two
+  lists), and `buildCombos` writes `magic-combos.json`: every two-card combo in Spellbook's bulk file
+  (`variants.json.gz`, ~35 MB gzipped, 500+ MB unpacked, so read one combo at a time by `objectsIn`) that its bracket tag
+  doesn't call harmless (E / C left out): `[card, card, tag, result, id]`, ~3,600 (~320 KB, ~70 KB gzipped). The app's
+  bracket rules are in decks.js `bracketOf`.
 - `scripts/magic-printings.mjs` (owner's request, Dec 8 2026: a deck copied into Moxfield left cards out): `magic-printings.json`,
   Scryfall's set code and number for each Magic printing whose TCGplayer code / number differ (~31,000 of 168,000; ~14,000
   more Scryfall doesn't have at all, written as "" = copy by name only), matched by TCGplayer product ID, else the same name

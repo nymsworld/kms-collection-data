@@ -15,7 +15,9 @@
 //   card-text.json         what pokemontcg.io / TCGdex answered for each English Pokémon card's fx (game text hash) and
 //                          rg (regulation mark), kept between nights (scripts/card-text.mjs)
 //   magic-commander.json   each Magic card name's color identity and the Commander banned list, from Scryfall's bulk
-//                          data (scripts/commander.mjs), for the app's Commander deck check
+//                          data (scripts/commander.mjs), for the app's Commander deck check; and for its power
+//                          bracket the Game Changers (Scryfall), mass land denial and extra-turn cards (Commander Spellbook)
+//   magic-combos.json      two-card combos that raise a Commander deck's power bracket (Commander Spellbook's combo list)
 //   magic-printings.json   Scryfall's set code and number for Magic printings whose TCGplayer code / number differ
 //                          (scripts/magic-printings.mjs), for Moxfield / Arena deck lists in the app
 //   formats.json           the Standard format's regulation marks, kept by hand in the repo's formats.json
@@ -36,7 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { buildCommander } from './commander.mjs';
+import { buildCommander, buildCombos } from './commander.mjs';
 import { buildMagicPrintings } from './magic-printings.mjs';
 import { productCollector, addCardPictures, catalogPicture, writePictures } from './images.mjs';
 import { hostPictures } from './hosted-pictures.mjs';
@@ -979,8 +981,14 @@ async function main() {
   // Commander color identity and banned list (Scryfall's bulk data): a night Scryfall doesn't answer keeps last night's
   if (gamesOut.some((g) => g.id === 'magic')) {
     let cmd = await buildCommander().catch((e) => { console.warn('  commander: ' + e.message); return null; });
-    if (!cmd) cmd = await getText(PREVIOUS + '/data/magic-commander.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    const lastCmd = !cmd || !cmd.massLandDenial ? await getText(PREVIOUS + '/data/magic-commander.json', 60000).then((t) => JSON.parse(t)).catch(() => null) : null;
+    if (!cmd) cmd = lastCmd;
+    else if (!cmd.massLandDenial && lastCmd && lastCmd.massLandDenial) Object.assign(cmd, { massLandDenial: lastCmd.massLandDenial, extraTurns: lastCmd.extraTurns });
     if (cmd) writeJson(path.join(OUT, 'magic-commander.json'), cmd);
+    // Two-card combos for the power bracket (Commander Spellbook, commander.mjs): a night it doesn't answer keeps last night's
+    let combos = await buildCombos().catch((e) => { console.warn('  combos: ' + e.message); return null; });
+    if (!combos) combos = await getText(PREVIOUS + '/data/magic-combos.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
+    if (combos) writeJson(path.join(OUT, 'magic-combos.json'), combos);
     // Scryfall's set code and number where TCGplayer's differ, for Moxfield / Arena lists (scripts/magic-printings.mjs)
     let mp = await buildMagicPrintings(all).catch((e) => { console.warn('  magic printings: ' + e.message); return null; });
     if (!mp) mp = await getText(PREVIOUS + '/data/magic-printings.json', 60000).then((t) => JSON.parse(t)).catch(() => null);
