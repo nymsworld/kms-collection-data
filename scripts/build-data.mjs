@@ -53,7 +53,11 @@ import { buildMeta } from './meta.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 function opt(name, def) { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; }
-const CARD_API = opt('--card-api', 'https://raw.githubusercontent.com/nymsworld/Card.api/main');
+const DEFAULT_CARD_API = 'https://raw.githubusercontent.com/nymsworld/Card.api/main';
+const CARD_API = opt('--card-api', DEFAULT_CARD_API);
+// Files the price run copies to R2 (never condition_market.json: JustTCG's, private)
+const R2_SITE = 'https://data.kantomisplay.cc/site/';
+const R2_FILES = new Set(['prices.json', 'price_history.json', 'condition_ratios.json', 'prices_version.json']);
 const OUT = path.resolve(ROOT, opt('--out', 'out/data'));
 const PREVIOUS = opt('--previous', 'https://kms-collection-data.pages.dev');
 const ONLY = opt('--games', null) ? opt('--games').split(',') : null;
@@ -85,7 +89,14 @@ async function getJson(url, tries = 4) {
 }
 async function cardApiFile(name, fallback) {
   try {
-    if (/^https?:/.test(CARD_API)) return JSON.parse(await getText(CARD_API + '/' + name + '?v=' + Date.now()));
+    if (/^https?:/.test(CARD_API)) {
+      // The price run's own files come from its R2 copy first (Card.api is being retired: kms-app
+      // docs/reference/card-api-retirement.md), then GitHub while it still has them
+      if (CARD_API === DEFAULT_CARD_API && R2_FILES.has(name)) {
+        try { return JSON.parse(await getText(R2_SITE + name + '?v=' + Date.now())); } catch (e) { console.warn('  ' + name + ': R2 ' + e.message + ', trying GitHub'); }
+      }
+      return JSON.parse(await getText(CARD_API + '/' + name + '?v=' + Date.now()));
+    }
     return JSON.parse(fs.readFileSync(path.join(CARD_API, name), 'utf8'));
   } catch (e) {
     if (fallback !== undefined) { console.warn('  ' + name + ': ' + e.message + ' (skipped)'); return fallback; }
