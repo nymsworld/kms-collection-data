@@ -9,6 +9,8 @@
 //                          catalog.json = Pokémon's, for app builds from before games were added
 //   pricing.json           KMS's price rules (Card.api price_rules.json), when condition prices were fetched, and
 //                          `condRatios`: condition / Near Mint ratios learned from them (scripts/cond-ratios.mjs)
+//                          and `fx`: the Bank of Canada's latest USD→CAD rate, for the app's "Show prices in Canadian
+//                          dollars" (owner's request, Dec 17 2026); a night the bank doesn't answer keeps last night's
 //   artists.json           the illustrator of each card, kept so a night the card API is down keeps last night's
 //   types.json             each Pokémon card's energy type (the card API's), kept like artists.json
 //   pictures.json          pictures for cards TCGplayer has none for, and what outside sources answered (scripts/images.mjs)
@@ -36,7 +38,8 @@
 // Sources (all public, allowed): Card.api (Pokémon prices, set names, pictures, condition prices, KMS price rules,
 // the Magic cards and sealed KMS lists), TCGdex (api.tcgdex.net: Pokémon artists, energy types, English
 // release dates and eras), tcgcsv.com (TCGplayer's sets, products and market prices for the other games, and set
-// release dates; its own rule: a User-Agent and no hammering, so a few requests at a time).
+// release dates; its own rule: a User-Agent and no hammering, so a few requests at a time), the Bank of Canada
+// (bankofcanada.ca/valet: its free daily exchange rates, credited in the app).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -86,6 +89,14 @@ async function getJson(url, tries = 4) {
     try { return JSON.parse(await getText(url, 60000)); }
     catch (e) { if (i >= tries) throw e; await new Promise((r) => setTimeout(r, 4000 * (i + 1))); }
   }
+}
+// The Bank of Canada's latest daily average USD→CAD rate: { usdCad, date, source }. null if it doesn't answer.
+async function usdCad() {
+  const j = await getJson('https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?recent=1', 2);
+  const o = j && j.observations && j.observations[0];
+  const v = o && o.FXUSDCAD && parseFloat(o.FXUSDCAD.v);
+  if (!v || v < 0.5 || v > 3) throw new Error('Bank of Canada: no usable rate');
+  return { usdCad: v, date: o.d, source: 'Bank of Canada' };
 }
 async function cardApiFile(name, fallback) {
   try {
@@ -1046,7 +1057,10 @@ async function main() {
   const condRatios = conditionRatios(all, builtAt);
   Object.entries(condRatios.check.byCondition).forEach(([k, v]) => console.log('  condition ' + k + ' on ' + v.cards +
     ' held-out cards: learned ratios off by ' + v.learned.median + '% (median), flat percent by ' + v.flat.median + '%'));
-  writeJson(path.join(OUT, 'pricing.json'), { builtAt, rules: (rules.shops && rules.shops.kms) || null, conditionMarketAt: condMarket.fetchedAt || null, condRatios });
+  let fx = await usdCad().catch((e) => { console.warn('  exchange rate: ' + e.message); return null; });
+  if (!fx) fx = await getText(PREVIOUS + '/data/pricing.json', 60000).then((t) => JSON.parse(t).fx || null).catch(() => null);
+  if (fx) console.log('  1 USD = ' + fx.usdCad + ' CAD (' + fx.source + ', ' + fx.date + ')');
+  writeJson(path.join(OUT, 'pricing.json'), { builtAt, rules: (rules.shops && rules.shops.kms) || null, conditionMarketAt: condMarket.fetchedAt || null, condRatios, fx });
   writeJson(path.join(OUT, 'artists.json'), ctx.artists);
   writeJson(path.join(OUT, 'types.json'), ctx.types);
   console.log('Wrote ' + list.length + ' sets; cards per game: ' + summary.join(', ') + '. Set files ' + Math.round(bytes / 1048576) + ' MB.');

@@ -49,7 +49,7 @@ Sibling projects in `C:\Users\nmartin\Documents\GitHub`:
 - `out/`: the build's output folder (not committed; regenerated). `.cache/`, `.wrangler/`, `.claude/`: local scratch/tool folders (not committed). `.gitignore` lists `out`, `node_modules`, `.wrangler`, `.cache`.
 - No `package.json` exists in this repo (the workflow installs `sharp` directly).
 
-Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.json`, `sets/<key>.json`, `catalog-<game>.json` (and `catalog.json` for old app versions), `pricing.json`, `artists.json`, `types.json`, `pictures.json`, and (since Dec 2026, for the app's deck tools) `card-text.json`, `formats.json`, `meta-pokemon.json`, `works-pokemon.json`, `magic-commander.json`.
+Output files published at `https://kms-collection-data.pages.dev/data/`: `sets.json`, `sets/<key>.json`, `catalog-<game>.json` (and `catalog.json` for old app versions), `pricing.json` (with `fx`, the Bank of Canada's USD→CAD rate, since Dec 17 2026, for the app's Canadian dollar setting), `artists.json`, `types.json`, `pictures.json`, and (since Dec 2026, for the app's deck tools) `card-text.json`, `formats.json`, `meta-pokemon.json`, `works-pokemon.json`, `magic-commander.json`.
 
 ## 4. Accounts and services
 
